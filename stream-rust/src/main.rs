@@ -5,6 +5,8 @@
 //! decisions (ADR-0002).
 
 mod config;
+mod media_path;
+mod probe;
 mod service;
 
 use std::io::Write;

@@ -10,6 +10,10 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- `stream-rust`: `Probe` implemented with FFprobe. Returns container, duration, size and the video, audio and subtitle streams (codec, language, title, default/forced flags, resolution, HDR, channels). Cover art and attachments are ignored.
+- `stream-rust`: every requested path is confined to `LARTHECA_MEDIA_DIR`. `..` components and symlinks are resolved first; paths outside the media directory return `PERMISSION_DENIED`, missing files `NOT_FOUND`. FFprobe runs with a 30 s timeout and is killed if the request is cancelled.
+- New engine settings: `LARTHECA_MEDIA_DIR`, `LARTHECA_FFPROBE`.
+
 - Repository scaffolding: `server-go` (business core), `stream-rust` (media engine), `contracts/`, `migrations/`, `integrations/`, `docker/`.
 - `stream-rust`: gRPC `EngineService` on a Unix socket. `Health` reports the version, FFmpeg availability and the transcoding switch. `Probe`, `StartSession` and `StopSession` are declared and return `UNIMPLEMENTED`.
 - `stream-rust`: readiness signal for s6-overlay (`LARTHECA_READY_FD`), stale socket cleanup, clean shutdown on SIGTERM.
