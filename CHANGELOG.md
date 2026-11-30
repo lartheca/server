@@ -13,7 +13,9 @@ Every pull request that changes behavior, the API, the database schema or the Do
 - `stream-rust`: `Probe` implemented with FFprobe. Returns container, duration, size and the video, audio and subtitle streams (codec, language, title, default/forced flags, resolution, HDR, channels). Cover art and attachments are ignored.
 - `stream-rust`: every requested path is confined to `LARTHECA_MEDIA_DIR`. `..` components and symlinks are resolved first; paths outside the media directory return `PERMISSION_DENIED`, missing files `NOT_FOUND`. FFprobe runs with a 30 s timeout and is killed if the request is cancelled.
 - New engine settings: `LARTHECA_MEDIA_DIR`, `LARTHECA_FFPROBE`.
-
+- `server-go`: library scanner (`internal/library`). Walks video libraries, recognizes movies (`Title (Year)`, `Title.Year.1080p…`, year from the folder) and episodes (`S01E02`, `S01E02E03`, `1x02`, season folders in English, French and other languages, specials as season 0). Skips extras folders, samples, trailers, hidden and incomplete downloads (`.!qB`, `.part`).
+- Reconciliation: new files are added, changed files (size or mtime) are updated and their probe result cleared, vanished files are flagged `missing_since` rather than deleted. A library root that is missing or empty (unmounted NAS) is skipped and its files are not flagged.
+- `server-go`: SQLite store (`internal/store`) on `database/sql`: migration runner with a `schema_migrations` table, WAL and foreign keys on open, UUIDv7 identifiers, sort titles without leading articles. Episodes are matched by number, not title.
 - Repository scaffolding: `server-go` (business core), `stream-rust` (media engine), `contracts/`, `migrations/`, `integrations/`, `docker/`.
 - `stream-rust`: gRPC `EngineService` on a Unix socket. `Health` reports the version, FFmpeg availability and the transcoding switch. `Probe`, `StartSession` and `StopSession` are declared and return `UNIMPLEMENTED`.
 - `stream-rust`: readiness signal for s6-overlay (`LARTHECA_READY_FD`), stale socket cleanup, clean shutdown on SIGTERM.
