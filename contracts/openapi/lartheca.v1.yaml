@@ -14,10 +14,15 @@ servers:
 
 tags:
   - name: system
+    description: Server status
   - name: auth
+    description: Sessions and tokens
   - name: libraries
+    description: Libraries visible to the current user
   - name: media
+    description: Media items across all universes
   - name: progress
+    description: Playback and reading progress sync
 
 paths:
   /health:
@@ -42,6 +47,7 @@ paths:
     post:
       tags: [auth]
       operationId: login
+      summary: Log in with a username and password
       security: []
       requestBody:
         required: true
@@ -66,6 +72,7 @@ paths:
     post:
       tags: [auth]
       operationId: refreshToken
+      summary: Exchange a refresh token for a new token pair
       security: []
       requestBody:
         required: true
@@ -104,6 +111,7 @@ paths:
     get:
       tags: [libraries]
       operationId: listLibraryItems
+      summary: List top-level items of a library
       parameters:
         - { $ref: "#/components/parameters/LibraryId" }
         - name: cursor
@@ -125,6 +133,7 @@ paths:
     get:
       tags: [media]
       operationId: getMediaItem
+      summary: Get one media item
       parameters:
         - { $ref: "#/components/parameters/ItemId" }
       responses:
@@ -140,6 +149,7 @@ paths:
     put:
       tags: [progress]
       operationId: putProgress
+      summary: Save playback or reading progress
       parameters:
         - { $ref: "#/components/parameters/ItemId" }
       requestBody:

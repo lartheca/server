@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to the Lartheca server are recorded here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Until 1.0.0, minor versions may contain breaking changes; they are always listed under **Changed** or **Removed** with migration notes.
+
+Every pull request that changes behavior, the API, the database schema or the Docker image adds a line under **Unreleased**.
+
+## [Unreleased]
+
+### Added
+
+- Repository scaffolding: `server-go` (business core), `stream-rust` (media engine), `contracts/`, `migrations/`, `integrations/`, `docker/`.
+- `stream-rust`: gRPC `EngineService` on a Unix socket. `Health` reports the version, FFmpeg availability and the transcoding switch. `Probe`, `StartSession` and `StopSession` are declared and return `UNIMPLEMENTED`.
+- `stream-rust`: readiness signal for s6-overlay (`LARTHECA_READY_FD`), stale socket cleanup, clean shutdown on SIGTERM.
+- `server-go`: configuration from `LARTHECA_*` environment variables, `GET /api/v1/health` returning `ok` (200) or `degraded` (503) depending on engine reachability, graceful shutdown.
+- Contracts: internal `engine.proto` and public OpenAPI 3.1 v1 (health, auth, libraries, media, progress).
+- `migrations/0001_init.sql`: schema covering the five universes, per-library grants, forced restriction of adult libraries, progress, encrypted secrets, integrations, requests, audit log.
+- Docker image: multi-stage build with cargo-chef caching, s6-overlay supervision (engine before API, container stops after 5 consecutive crashes of a service), `linux/amd64` and `linux/arm64`.
+- CI: Go and Rust format, lint and tests, SQL migration and OpenAPI validation, multi-arch image build.
+- `README.md`, `CHANGELOG.md`, `CLAUDE.md`.
