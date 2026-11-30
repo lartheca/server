@@ -1,0 +1,259 @@
+//! Media byte server.
+//!
+//! Listens on a Unix socket; server-go reverse-proxies `/stream/` to it, so
+//! the container still exposes a single port. Every request carries the
+//! session's streaming token, as `?token=` (what video players can send) or
+//! `Authorization: Bearer`.
+//!
+//! Routes:
+//!   GET|HEAD /stream/{session}/file   Direct Play, with HTTP Range support
+
+use std::io::SeekFrom;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use serde::Deserialize;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_util::io::ReaderStream;
+
+use crate::range::{self, RangeResult};
+use crate::sessions::{Mode, Sessions};
+
+pub fn router(sessions: Sessions) -> Router {
+    Router::new()
+        .route("/stream/{session}/file", get(direct_play).head(direct_play))
+        .with_state(sessions)
+}
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    token: Option<String>,
+}
+
+fn token_from(headers: &HeaderMap, q: TokenQuery) -> Option<String> {
+    if let Some(t) = q.token {
+        return Some(t);
+    }
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::to_owned)
+}
+
+async fn direct_play(
+    State(sessions): State<Sessions>,
+    Path(session): Path<String>,
+    Query(q): Query<TokenQuery>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let Some(token) = token_from(&headers, q) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    // Unknown session and wrong token are both 404: no session probing.
+    let Some(grant) = sessions.authorize(&session, &token).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if grant.mode != Mode::DirectPlay {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let mut file = match tokio::fs::File::open(&grant.path).await {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return StatusCode::GONE.into_response();
+        }
+        Err(e) => {
+            tracing::error!(path = %grant.path.display(), error = %e, "open failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let len = match file.metadata().await {
+        Ok(m) => m.len(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+
+    let range_header = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let (status, start, count) = match range::parse(range_header, len) {
+        RangeResult::Full => (StatusCode::OK, 0, len),
+        RangeResult::Partial(r) => (StatusCode::PARTIAL_CONTENT, r.start, r.len()),
+        RangeResult::Unsatisfiable => {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                .body(Body::empty())
+                .unwrap();
+        }
+    };
+
+    let mut resp = Response::builder()
+        .status(status)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, count)
+        .header(header::CONTENT_TYPE, content_type(&grant.path))
+        .header(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+    if status == StatusCode::PARTIAL_CONTENT {
+        resp = resp.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{len}", start + count - 1),
+        );
+    }
+
+    if method == Method::HEAD {
+        return resp.body(Body::empty()).unwrap();
+    }
+    if start > 0 && file.seek(SeekFrom::Start(start)).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let body = Body::from_stream(ReaderStream::new(file.take(count)));
+    resp.body(body).unwrap()
+}
+
+fn content_type(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("mkv") => "video/x-matroska",
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mov") => "video/quicktime",
+        Some("avi") => "video/x-msvideo",
+        Some("ts" | "m2ts") => "video/mp2t",
+        Some("mpg" | "mpeg") => "video/mpeg",
+        Some("ogv") => "video/ogg",
+        Some("wmv") => "video/x-ms-wmv",
+        Some("flv") => "video/x-flv",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    async fn setup() -> (tempfile::TempDir, Sessions, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("film.mkv");
+        let data: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let s = Sessions::new();
+        let id = s.open("secret".into(), path, Mode::DirectPlay).await;
+        (dir, s, id)
+    }
+
+    async fn call(s: &Sessions, req: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let resp = router(s.clone()).oneshot(req).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let body = resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec();
+        (status, headers, body)
+    }
+
+    fn get(uri: &str) -> axum::http::request::Builder {
+        Request::builder().uri(uri)
+    }
+
+    #[tokio::test]
+    async fn full_file() {
+        let (_d, s, id) = setup().await;
+        let (st, h, body) = call(
+            &s,
+            get(&format!("/stream/{id}/file?token=secret"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body.len(), 1000);
+        assert_eq!(h[header::ACCEPT_RANGES], "bytes");
+        assert_eq!(h[header::CONTENT_TYPE], "video/x-matroska");
+    }
+
+    #[tokio::test]
+    async fn range_request() {
+        let (_d, s, id) = setup().await;
+        let req = get(&format!("/stream/{id}/file"))
+            .header(header::AUTHORIZATION, "Bearer secret")
+            .header(header::RANGE, "bytes=500-509")
+            .body(Body::empty())
+            .unwrap();
+        let (st, h, body) = call(&s, req).await;
+        assert_eq!(st, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(h[header::CONTENT_RANGE], "bytes 500-509/1000");
+        let want: Vec<u8> = (500..510u32).map(|i| (i % 251) as u8).collect();
+        assert_eq!(body, want);
+    }
+
+    #[tokio::test]
+    async fn unsatisfiable_range() {
+        let (_d, s, id) = setup().await;
+        let req = get(&format!("/stream/{id}/file?token=secret"))
+            .header(header::RANGE, "bytes=5000-")
+            .body(Body::empty())
+            .unwrap();
+        let (st, h, _) = call(&s, req).await;
+        assert_eq!(st, StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(h[header::CONTENT_RANGE], "bytes */1000");
+    }
+
+    #[tokio::test]
+    async fn head_has_no_body() {
+        let (_d, s, id) = setup().await;
+        let req = get(&format!("/stream/{id}/file?token=secret"))
+            .method(Method::HEAD)
+            .body(Body::empty())
+            .unwrap();
+        let (st, h, body) = call(&s, req).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(h[header::CONTENT_LENGTH], "1000");
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn auth_failures() {
+        let (_d, s, id) = setup().await;
+        let no_token = get(&format!("/stream/{id}/file"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&s, no_token).await.0, StatusCode::UNAUTHORIZED);
+        let bad = get(&format!("/stream/{id}/file?token=wrong"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&s, bad).await.0, StatusCode::NOT_FOUND);
+        let unknown = get("/stream/nope/file?token=secret")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&s, unknown).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn deleted_file_is_gone() {
+        let (d, s, id) = setup().await;
+        std::fs::remove_file(d.path().join("film.mkv")).unwrap();
+        let req = get(&format!("/stream/{id}/file?token=secret"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&s, req).await.0, StatusCode::GONE);
+    }
+}

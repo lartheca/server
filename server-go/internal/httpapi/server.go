@@ -17,6 +17,7 @@ var Version = "dev"
 
 type Server struct {
 	engine engine.Checker
+	stream http.Handler
 	log    *slog.Logger
 }
 
@@ -24,10 +25,20 @@ func New(e engine.Checker, log *slog.Logger) *Server {
 	return &Server{engine: e, log: log}
 }
 
+// WithStream mounts the media byte proxy under /stream/.
+func (s *Server) WithStream(h http.Handler) *Server {
+	s.stream = h
+	return s
+}
+
 // Handler returns the routed API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.health)
+	if s.stream != nil {
+		mux.Handle("GET /stream/", s.stream)
+		mux.Handle("HEAD /stream/", s.stream)
+	}
 	return mux
 }
 

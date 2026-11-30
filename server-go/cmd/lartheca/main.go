@@ -33,7 +33,8 @@ func run(log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	api := httpapi.New(engine.Prober{Socket: cfg.EngineSocket}, log)
+	api := httpapi.New(engine.Prober{Socket: cfg.EngineSocket}, log).
+		WithStream(httpapi.NewStreamProxy(cfg.StreamSocket, log))
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           api.Handler(),

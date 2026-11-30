@@ -1,17 +1,25 @@
 //! Lartheca media engine.
 //!
-//! Serves the internal `EngineService` gRPC contract over a Unix socket.
-//! It owns everything that touches media bytes and makes no authorization
-//! decisions (ADR-0002).
+//! Serves the internal `EngineService` gRPC contract on one Unix socket and
+//! media bytes over HTTP on a second one (proxied by server-go). It owns
+//! everything that touches media bytes and makes no authorization decisions
+//! of its own: it only checks the streaming tokens server-go issued
+//! (ADR-0002).
 
 mod config;
+mod http;
 mod media_path;
 mod probe;
+mod range;
 mod service;
+mod sessions;
 
 use std::io::Write;
+use std::path::Path;
+use std::time::Duration;
 
 use tokio::net::UnixListener;
+use tokio::sync::watch;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::transport::Server;
 use tracing::info;
@@ -29,30 +37,83 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cfg = config::Config::from_env();
+    let sessions = sessions::Sessions::new();
 
-    if let Some(parent) = cfg.socket_path.parent() {
+    let grpc_listener = bind_unix(&cfg.socket_path).await?;
+    let http_listener = bind_unix(&cfg.http_socket_path).await?;
+    info!(
+        grpc = %cfg.socket_path.display(),
+        http = %cfg.http_socket_path.display(),
+        "engine listening"
+    );
+
+    // One shutdown signal fanned out to every task.
+    let (stop_tx, stop_rx) = watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = stop_tx.send(true);
+    });
+
+    let reaper = tokio::spawn(reap_idle(sessions.clone(), stop_rx.clone()));
+
+    let http_server = {
+        let mut stop = stop_rx.clone();
+        let app = http::router(sessions.clone());
+        tokio::spawn(async move {
+            axum::serve(http_listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = stop.wait_for(|s| *s).await;
+                })
+                .await
+        })
+    };
+
+    notify_ready(cfg.ready_fd);
+
+    let svc = service::Engine::new(cfg.clone(), sessions);
+    let mut stop = stop_rx.clone();
+    Server::builder()
+        .add_service(pb::engine_service_server::EngineServiceServer::new(svc))
+        .serve_with_incoming_shutdown(UnixListenerStream::new(grpc_listener), async move {
+            let _ = stop.wait_for(|s| *s).await;
+        })
+        .await?;
+
+    http_server.await??;
+    reaper.abort();
+    let _ = std::fs::remove_file(&cfg.socket_path);
+    let _ = std::fs::remove_file(&cfg.http_socket_path);
+    info!("engine stopped");
+    Ok(())
+}
+
+async fn bind_unix(path: &Path) -> std::io::Result<UnixListener> {
+    if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
     // A previous run may have left a stale socket behind.
-    match tokio::fs::remove_file(&cfg.socket_path).await {
+    match tokio::fs::remove_file(path).await {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(e),
     }
+    UnixListener::bind(path)
+}
 
-    let listener = UnixListener::bind(&cfg.socket_path)?;
-    info!(socket = %cfg.socket_path.display(), "engine listening");
-    notify_ready(cfg.ready_fd);
-
-    let svc = service::Engine::new(cfg.clone());
-    Server::builder()
-        .add_service(pb::engine_service_server::EngineServiceServer::new(svc))
-        .serve_with_incoming_shutdown(UnixListenerStream::new(listener), shutdown_signal())
-        .await?;
-
-    let _ = std::fs::remove_file(&cfg.socket_path);
-    info!("engine stopped");
-    Ok(())
+async fn reap_idle(sessions: sessions::Sessions, mut stop: watch::Receiver<bool>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                let n = sessions.reap(sessions::IDLE_TIMEOUT).await;
+                if n > 0 {
+                    info!(closed = n, "idle playback sessions closed");
+                }
+            }
+            // `changed()` rather than `wait_for()`: the latter's guard is not Send.
+            _ = stop.changed() => return,
+        }
+    }
 }
 
 /// Tells s6-overlay the service is ready (s6 `notification-fd` protocol).

@@ -10,6 +10,9 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Direct Play sessions. `StartSession` checks the streaming token (32 to 512 printable ASCII characters) and the path (same confinement as `Probe`), and returns `/stream/{session}/file`. `StopSession` closes it; sessions idle for 4 hours are closed automatically. HLS returns `UNIMPLEMENTED`, or `FAILED_PRECONDITION` when transcoding is disabled.
+- `stream-rust`: HTTP byte server on a second Unix socket (`LARTHECA_ENGINE_HTTP_SOCKET`): `GET`/`HEAD`, single `Range` requests (206/416), token via `?token=` or `Authorization: Bearer`, compared in constant time. Wrong token and unknown session both answer 404; a file deleted during a session answers 410.
+- `server-go`: `/stream/` reverse proxy to the engine socket, unbuffered, cookies stripped; 502 if the engine is down. The container still exposes a single port.
 - `stream-rust`: `Probe` implemented with FFprobe. Returns container, duration, size and the video, audio and subtitle streams (codec, language, title, default/forced flags, resolution, HDR, channels). Cover art and attachments are ignored.
 - `stream-rust`: every requested path is confined to `LARTHECA_MEDIA_DIR`. `..` components and symlinks are resolved first; paths outside the media directory return `PERMISSION_DENIED`, missing files `NOT_FOUND`. FFprobe runs with a 30 s timeout and is killed if the request is cancelled.
 - New engine settings: `LARTHECA_MEDIA_DIR`, `LARTHECA_FFPROBE`.
