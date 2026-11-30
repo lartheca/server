@@ -1,0 +1,3 @@
+#!/command/with-contenv sh
+# stream-rust: signals readiness on fd 3 once its socket is listening.
+exec env LARTHECA_READY_FD=3 /usr/local/bin/lartheca-engine

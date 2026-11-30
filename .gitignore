@@ -1,0 +1,15 @@
+# Rust
+stream-rust/target/
+
+# Go
+/server-go/lartheca
+
+# Local data
+/data/
+*.sock
+.env
+
+# Editors
+.DS_Store
+.idea/
+.vscode/

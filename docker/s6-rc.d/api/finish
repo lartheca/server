@@ -1,0 +1,17 @@
+#!/bin/sh
+# Restart on crash, but stop the container after 5 consecutive failures so the
+# orchestrator (Docker restart policy, Kubernetes) takes over. See ADR-0003.
+# $1 = exit code (256 if killed by a signal), $2 = signal number.
+counter=/run/lartheca/api.failures
+mkdir -p /run/lartheca
+if [ "$1" -eq 0 ] || [ "$1" -eq 256 ]; then
+  rm -f "$counter"
+  exit 0
+fi
+n=$(( $(cat "$counter" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$counter"
+echo "lartheca: api exited with code $1 (failure $n/5)" >&2
+if [ "$n" -ge 5 ]; then
+  echo "$1" > /run/s6-linux-init-container-results/exitcode
+  exec /run/s6/basedir/bin/halt
+fi

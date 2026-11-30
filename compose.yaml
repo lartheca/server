@@ -1,0 +1,21 @@
+# Minimal deployment. Build locally with `docker compose up --build`.
+services:
+  lartheca:
+    build: .
+    image: lartheca/server:dev
+    container_name: lartheca
+    restart: unless-stopped
+    ports:
+      - "7700:7700"
+    environment:
+      # Set to "false" to let clients decode everything locally.
+      LARTHECA_TRANSCODING: "true"
+    volumes:
+      # Must be local storage: SQLite locking is unreliable over SMB/NFS (ADR-0006).
+      - ./data/config:/config
+      - /path/to/media:/media:ro
+    tmpfs:
+      - /transcode
+    # Hardware acceleration (Intel/AMD, VAAPI/QSV): uncomment.
+    # devices:
+    #   - /dev/dri:/dev/dri

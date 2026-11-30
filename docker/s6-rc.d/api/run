@@ -1,0 +1,3 @@
+#!/command/with-contenv sh
+# server-go: started only once the engine is ready (dependencies.d/engine).
+exec /usr/local/bin/lartheca

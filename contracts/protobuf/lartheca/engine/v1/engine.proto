@@ -1,0 +1,111 @@
+// Internal contract between server-go (business core) and stream-rust (media engine).
+// See ADR-0002 and ADR-0005 in lartheca/docs.
+//
+// Transport: gRPC over a Unix socket inside the container.
+// stream-rust never makes authorization decisions: every session it opens
+// carries a streaming token issued by server-go.
+
+syntax = "proto3";
+
+package lartheca.engine.v1;
+
+option go_package = "github.com/lartheca/server/server-go/internal/gen/enginev1;enginev1";
+
+service EngineService {
+  // Liveness and capabilities of the media engine.
+  rpc Health(HealthRequest) returns (HealthResponse);
+
+  // Inspect a media file with FFprobe.
+  rpc Probe(ProbeRequest) returns (ProbeResponse);
+
+  // Open a playback session (Direct Play or HLS transcode).
+  rpc StartSession(StartSessionRequest) returns (StartSessionResponse);
+
+  // Close a playback session and release its resources.
+  rpc StopSession(StopSessionRequest) returns (StopSessionResponse);
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string version = 1;
+  bool ffmpeg_available = 2;
+  bool transcoding_enabled = 3;
+  repeated HardwareAccel hardware_accels = 4;
+}
+
+enum HardwareAccel {
+  HARDWARE_ACCEL_UNSPECIFIED = 0;
+  HARDWARE_ACCEL_VAAPI = 1;
+  HARDWARE_ACCEL_QSV = 2;
+  HARDWARE_ACCEL_NVENC = 3;
+  HARDWARE_ACCEL_VIDEOTOOLBOX = 4;
+}
+
+message ProbeRequest {
+  // Absolute path inside the container, under /media.
+  string path = 1;
+}
+
+message ProbeResponse {
+  string container = 1;
+  int64 duration_ms = 2;
+  int64 size_bytes = 3;
+  repeated Stream streams = 4;
+}
+
+message Stream {
+  int32 index = 1;
+  StreamKind kind = 2;
+  string codec = 3;
+  string language = 4;
+  string title = 5;
+  bool is_default = 6;
+  bool is_forced = 7;
+  // Video only.
+  int32 width = 8;
+  int32 height = 9;
+  bool hdr = 10;
+  // Audio only.
+  int32 channels = 11;
+}
+
+enum StreamKind {
+  STREAM_KIND_UNSPECIFIED = 0;
+  STREAM_KIND_VIDEO = 1;
+  STREAM_KIND_AUDIO = 2;
+  STREAM_KIND_SUBTITLE = 3;
+}
+
+message StartSessionRequest {
+  // Opaque token issued by server-go, scoped to one media item and one session.
+  string streaming_token = 1;
+  string path = 2;
+  PlaybackMode mode = 3;
+  // Transcode targets, ignored for Direct Play.
+  string video_codec = 4;
+  string audio_codec = 5;
+  int32 max_height = 6;
+  int64 max_bitrate_bps = 7;
+  int64 start_position_ms = 8;
+  int32 audio_stream_index = 9;
+  int32 subtitle_stream_index = 10;
+}
+
+enum PlaybackMode {
+  PLAYBACK_MODE_UNSPECIFIED = 0;
+  PLAYBACK_MODE_DIRECT_PLAY = 1;
+  PLAYBACK_MODE_HLS_TRANSCODE = 2;
+}
+
+message StartSessionResponse {
+  string session_id = 1;
+  // Path, relative to the public streaming endpoint, that the client should open.
+  string playback_path = 2;
+}
+
+message StopSessionRequest {
+  string session_id = 1;
+}
+
+message StopSessionResponse {}

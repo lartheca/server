@@ -1,0 +1,6 @@
+.git
+.github
+**/target
+/data
+*.md
+!README.md
