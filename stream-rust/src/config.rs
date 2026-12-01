@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
 pub const DEFAULT_SOCKET: &str = "/run/lartheca/engine.sock";
+pub const DEFAULT_MEDIA_DIR: &str = "/media";
+pub const DEFAULT_FFPROBE: &str = "ffprobe";
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -10,6 +12,10 @@ pub struct Config {
     pub transcoding_enabled: bool,
     /// File descriptor s6 gives us to signal readiness.
     pub ready_fd: Option<i32>,
+    /// Root of the media libraries. The engine never opens a file outside it.
+    pub media_dir: PathBuf,
+    /// FFprobe executable.
+    pub ffprobe: PathBuf,
 }
 
 impl Config {
@@ -31,6 +37,12 @@ impl Config {
                 })
                 .unwrap_or(true),
             ready_fd: get("LARTHECA_READY_FD").and_then(|v| v.parse().ok()),
+            media_dir: get("LARTHECA_MEDIA_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(DEFAULT_MEDIA_DIR)),
+            ffprobe: get("LARTHECA_FFPROBE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(DEFAULT_FFPROBE)),
         }
     }
 }
@@ -54,6 +66,8 @@ mod tests {
         assert_eq!(c.socket_path, PathBuf::from(DEFAULT_SOCKET));
         assert!(c.transcoding_enabled);
         assert_eq!(c.ready_fd, None);
+        assert_eq!(c.media_dir, PathBuf::from(DEFAULT_MEDIA_DIR));
+        assert_eq!(c.ffprobe, PathBuf::from(DEFAULT_FFPROBE));
     }
 
     #[test]
