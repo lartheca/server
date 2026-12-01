@@ -16,6 +16,12 @@ func TestParseMovie(t *testing.T) {
 		{"Le Fabuleux Destin (2001)/movie.mkv", "Le Fabuleux Destin", 2001},
 		{"Inception.MULTi.1080p.WEB-DL.mkv", "Inception", 0},
 		{"Home Movie.mkv", "Home Movie", 0},
+		// "French", "Multi" and "Proper" are release tags only at the end of a title.
+		{"The.French.Connection.1971.mkv", "The French Connection", 1971},
+		{"The French Dispatch (2021).mkv", "The French Dispatch", 2021},
+		{"A.Proper.Violence.1080p.mkv", "A Proper Violence", 0},
+		{"Amelie.FRENCH.2001.mkv", "Amelie", 2001},
+		{"Inception.PROPER.FRENCH.mkv", "Inception", 0},
 		// A year in the title: the release year is the last one.
 		{"Blade.Runner.2049.2017.1080p.mkv", "Blade Runner 2049", 2017},
 		{"Wonder.Woman.1984.2020.2160p.mkv", "Wonder Woman 1984", 2020},
