@@ -16,6 +16,10 @@ func TestParseMovie(t *testing.T) {
 		{"Le Fabuleux Destin (2001)/movie.mkv", "Le Fabuleux Destin", 2001},
 		{"Inception.MULTi.1080p.WEB-DL.mkv", "Inception", 0},
 		{"Home Movie.mkv", "Home Movie", 0},
+		// A year in the title: the release year is the last one.
+		{"Blade.Runner.2049.2017.1080p.mkv", "Blade Runner 2049", 2017},
+		{"Wonder.Woman.1984.2020.2160p.mkv", "Wonder Woman 1984", 2020},
+		{"2001.A.Space.Odyssey.1968.mkv", "2001 A Space Odyssey", 1968},
 	}
 	for _, tc := range cases {
 		got := ParseMovie(tc.path)

@@ -1,3 +1,6 @@
 #!/command/with-contenv sh
 # server-go: started only once the engine is ready (dependencies.d/engine).
+# The start time lets "finish" tell a crash loop from an occasional crash.
+mkdir -p /run/lartheca
+date +%s > /run/lartheca/api.started
 exec /usr/local/bin/lartheca
