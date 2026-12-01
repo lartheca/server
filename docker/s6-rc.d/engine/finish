@@ -1,0 +1,32 @@
+#!/bin/sh
+# Restart on crash, but stop the container after 5 consecutive failures so the
+# orchestrator (Docker restart policy, Kubernetes) takes over. See ADR-0003.
+# $1 = exit code (256 if killed by a signal), $2 = signal number.
+counter=/run/lartheca/engine.failures
+started=/run/lartheca/engine.started
+healthy_after=60 # seconds of uptime that end a series of failures
+mkdir -p /run/lartheca
+
+code=$1
+if [ "$code" -eq 256 ]; then
+  case "$2" in
+    2 | 15) code=0 ;;           # SIGINT, SIGTERM: a requested stop
+    *) code=$(( 128 + $2 )) ;;  # SIGSEGV, SIGABRT, SIGKILL (OOM)...: a crash
+  esac
+fi
+if [ "$code" -eq 0 ]; then
+  rm -f "$counter"
+  exit 0
+fi
+
+if [ -f "$started" ] && [ $(( $(date +%s) - $(cat "$started") )) -ge "$healthy_after" ]; then
+  rm -f "$counter"
+fi
+n=$(( $(cat "$counter" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$counter"
+echo "lartheca: engine exited with code $code (failure $n/5)" >&2
+if [ "$n" -ge 5 ]; then
+  rm -f "$counter" # a restarted container gets five new attempts
+  echo "$code" > /run/s6-linux-init-container-results/exitcode
+  exec /run/s6/basedir/bin/halt
+fi

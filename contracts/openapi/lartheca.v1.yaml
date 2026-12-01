@@ -1,0 +1,278 @@
+openapi: 3.1.0
+info:
+  title: Lartheca API
+  version: 1.0.0-alpha
+  description: |
+    Public REST API of the Lartheca server (server-go).
+    This contract is the source of truth: Dart and Swift clients are generated
+    from it, and CI checks the implementation against it (ADR-0005).
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: /api/v1
+
+tags:
+  - name: system
+    description: Server status
+  - name: auth
+    description: Sessions and tokens
+  - name: libraries
+    description: Libraries visible to the current user
+  - name: media
+    description: Media items across all universes
+  - name: progress
+    description: Playback and reading progress sync
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Server and media engine health
+      security: []
+      responses:
+        "200":
+          description: Everything is up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: The media engine is unreachable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with a username and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+                device_name: { type: string }
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshToken
+      summary: Exchange a refresh token for a new token pair
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: New token pair
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenPair" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /libraries:
+    get:
+      tags: [libraries]
+      operationId: listLibraries
+      summary: Libraries visible to the current user
+      description: Restricted libraries are omitted entirely unless the user holds a grant.
+      responses:
+        "200":
+          description: Libraries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Library" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /libraries/{libraryId}/items:
+    get:
+      tags: [libraries]
+      operationId: listLibraryItems
+      summary: List top-level items of a library
+      parameters:
+        - { $ref: "#/components/parameters/LibraryId" }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: A page of top-level items
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaItemPage" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /media/{itemId}:
+    get:
+      tags: [media]
+      operationId: getMediaItem
+      summary: Get one media item
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+      responses:
+        "200":
+          description: Media item
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaItem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /media/{itemId}/progress:
+    put:
+      tags: [progress]
+      operationId: putProgress
+      summary: Save playback or reading progress
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Progress" }
+      responses:
+        "204": { description: Saved }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    LibraryId:
+      name: libraryId
+      in: path
+      required: true
+      schema: { type: string }
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: Not found, or not visible to this user
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    TokenPair:
+      type: object
+      required: [access_token, refresh_token, expires_in]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_in: { type: integer, description: Access token lifetime in seconds }
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
