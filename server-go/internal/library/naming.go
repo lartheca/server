@@ -67,7 +67,8 @@ var (
 	// "Title (2010)" or "Title [2010]".
 	reYearParen = regexp.MustCompile(`^(.*?)[\s._-]*[(\[]((?:19|20)\d{2})[)\]]`)
 	// "Title.2010.1080p…": a bare year followed by a separator or the end.
-	reYearBare = regexp.MustCompile(`^(.*?)[\s._-]+((?:19|20)\d{2})(?:[\s._-]|$)`)
+	// Greedy, so that the last year wins: "Blade.Runner.2049.2017".
+	reYearBare = regexp.MustCompile(`^(.*)[\s._-]+((?:19|20)\d{2})(?:[\s._-]|$)`)
 	// Trailing provider tags: "{tmdb-1234}", "[imdbid-tt…]".
 	reTags = regexp.MustCompile(`\s*[{\[][a-z]+(?:id)?-[^}\]]+[}\]]`)
 	// "S01E02", "s1e2", "S01E02E03", "S01E02-E03".
