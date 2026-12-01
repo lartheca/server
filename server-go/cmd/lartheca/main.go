@@ -56,7 +56,17 @@ func run(log *slog.Logger) error {
 		log.Info("shutdown requested")
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownGrace)
+	return shutdown(srv, cfg.ShutdownGrace)
+}
+
+// shutdown stops srv, giving requests in progress up to grace to finish, then
+// cuts the rest: a media stream still open is not a failure.
+func shutdown(srv *http.Server, grace time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	err := srv.Shutdown(ctx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return srv.Close()
+	}
+	return err
 }

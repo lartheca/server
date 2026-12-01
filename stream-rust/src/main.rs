@@ -28,6 +28,10 @@ pub mod pb {
     tonic::include_proto!("lartheca.engine.v1");
 }
 
+/// How long open streams may continue after a shutdown request. Below the
+/// container's S6_KILL_GRACETIME, so that the engine still exits by itself.
+const HTTP_DRAIN: Duration = Duration::from_secs(5);
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -56,17 +60,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let reaper = tokio::spawn(reap_idle(sessions.clone(), stop_rx.clone()));
 
-    let http_server = {
-        let mut stop = stop_rx.clone();
-        let app = http::router(sessions.clone());
-        tokio::spawn(async move {
-            axum::serve(http_listener, app)
-                .with_graceful_shutdown(async move {
-                    let _ = stop.wait_for(|s| *s).await;
-                })
-                .await
-        })
-    };
+    let http_server = tokio::spawn(http::serve(
+        http_listener,
+        http::router(sessions.clone(), cfg.media_dir.clone()),
+        stop_rx.clone(),
+        HTTP_DRAIN,
+    ));
 
     notify_ready(cfg.ready_fd);
 

@@ -9,6 +9,8 @@
 //!   GET|HEAD /stream/{session}/file   Direct Play, with HTTP Range support
 
 use std::io::SeekFrom;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -18,15 +20,53 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::net::UnixListener;
+use tokio::sync::watch;
 use tokio_util::io::ReaderStream;
 
+use crate::media_path::{self, PathError};
 use crate::range::{self, RangeResult};
 use crate::sessions::{Mode, Sessions};
 
-pub fn router(sessions: Sessions) -> Router {
+#[derive(Clone)]
+struct Media {
+    sessions: Sessions,
+    root: PathBuf,
+}
+
+/// Serves `app` until `stop` turns true, then gives open responses `grace`
+/// to finish. A paused player never reads its response to the end, so waiting
+/// for it without a limit would block the shutdown.
+pub async fn serve(
+    listener: UnixListener,
+    app: Router,
+    stop: watch::Receiver<bool>,
+    grace: Duration,
+) -> std::io::Result<()> {
+    let mut graceful = stop.clone();
+    let mut deadline = stop;
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+        let _ = graceful.wait_for(|s| *s).await;
+    });
+    tokio::select! {
+        result = server => result,
+        _ = async move {
+            let _ = deadline.wait_for(|s| *s).await;
+            tokio::time::sleep(grace).await;
+        } => {
+            tracing::info!("closing streams still open");
+            Ok(())
+        }
+    }
+}
+
+pub fn router(sessions: Sessions, media_root: PathBuf) -> Router {
     Router::new()
         .route("/stream/{session}/file", get(direct_play).head(direct_play))
-        .with_state(sessions)
+        .with_state(Media {
+            sessions,
+            root: media_root,
+        })
 }
 
 #[derive(Deserialize)]
@@ -47,7 +87,7 @@ fn token_from(headers: &HeaderMap, q: TokenQuery) -> Option<String> {
 }
 
 async fn direct_play(
-    State(sessions): State<Sessions>,
+    State(media): State<Media>,
     Path(session): Path<String>,
     Query(q): Query<TokenQuery>,
     method: Method,
@@ -57,11 +97,25 @@ async fn direct_play(
         return StatusCode::UNAUTHORIZED.into_response();
     };
     // Unknown session and wrong token are both 404: no session probing.
-    let Some(grant) = sessions.authorize(&session, &token).await else {
+    let Some(grant) = media.sessions.authorize(&session, &token).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if grant.mode != Mode::DirectPlay {
         return StatusCode::NOT_FOUND.into_response();
+    }
+
+    // The path was validated when the session opened; the file or one of its
+    // folders may have been replaced by a symlink since.
+    match grant.path.to_str() {
+        Some(p) => match media_path::resolve(&media.root, p).await {
+            Ok(resolved) if resolved == grant.path => {}
+            Err(e @ (PathError::Root(_) | PathError::Io(_))) => {
+                tracing::error!(path = %grant.path.display(), error = %e, "path check failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+            _ => return StatusCode::GONE.into_response(),
+        },
+        None => return StatusCode::GONE.into_response(),
     }
 
     let mut file = match tokio::fs::File::open(&grant.path).await {
@@ -148,7 +202,7 @@ mod tests {
 
     async fn setup() -> (tempfile::TempDir, Sessions, String) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("film.mkv");
+        let path = dir.path().canonicalize().unwrap().join("film.mkv");
         let data: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(&path, &data).unwrap();
         let s = Sessions::new();
@@ -156,8 +210,16 @@ mod tests {
         (dir, s, id)
     }
 
+    /// The media root of a test: the folder of its only session's file.
+    async fn root_of(s: &Sessions) -> PathBuf {
+        s.any_path().await.parent().unwrap().to_path_buf()
+    }
+
     async fn call(s: &Sessions, req: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
-        let resp = router(s.clone()).oneshot(req).await.unwrap();
+        let resp = router(s.clone(), root_of(s).await)
+            .oneshot(req)
+            .await
+            .unwrap();
         let status = resp.status();
         let headers = resp.headers().clone();
         let body = resp
@@ -245,6 +307,58 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         assert_eq!(call(&s, unknown).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn file_swapped_for_a_symlink_is_not_served() {
+        let (d, s, id) = setup().await;
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.txt");
+        std::fs::write(&secret, b"secret").unwrap();
+        std::fs::remove_file(d.path().join("film.mkv")).unwrap();
+        std::os::unix::fs::symlink(&secret, d.path().join("film.mkv")).unwrap();
+        let req = get(&format!("/stream/{id}/file?token=secret"))
+            .body(Body::empty())
+            .unwrap();
+        let (st, _, body) = call(&s, req).await;
+        assert_eq!(st, StatusCode::GONE);
+        assert!(body.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stalled_stream_does_not_block_shutdown() {
+        use tokio::io::AsyncWriteExt;
+
+        let (d, s, _) = setup().await;
+        let root = d.path().canonicalize().unwrap();
+        // Larger than any socket buffer: the response cannot finish unread.
+        let big = root.join("big.mkv");
+        std::fs::write(&big, vec![0u8; 16 << 20]).unwrap();
+        let id = s.open("secret".into(), big, Mode::DirectPlay).await;
+
+        let socket = root.join("s.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let server = tokio::spawn(serve(
+            listener,
+            router(s, root),
+            stop_rx,
+            Duration::from_millis(100),
+        ));
+
+        // A paused player: reads the first bytes, then nothing.
+        let mut client = tokio::net::UnixStream::connect(&socket).await.unwrap();
+        let req = format!("GET /stream/{id}/file?token=secret HTTP/1.1\r\nhost: x\r\n\r\n");
+        client.write_all(req.as_bytes()).await.unwrap();
+        let mut first = [0u8; 16];
+        client.read_exact(&mut first).await.unwrap();
+
+        stop_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .expect("server still running 2 s after the stop request")
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]

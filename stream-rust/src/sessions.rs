@@ -89,6 +89,12 @@ impl Sessions {
     }
 
     #[cfg(test)]
+    pub async fn any_path(&self) -> PathBuf {
+        let map = self.inner.read().await;
+        map.values().next().unwrap().path.clone()
+    }
+
+    #[cfg(test)]
     pub async fn len(&self) -> usize {
         self.inner.read().await.len()
     }
