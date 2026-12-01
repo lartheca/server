@@ -46,6 +46,7 @@ pub async fn resolve(root: &Path, requested: &str) -> Result<PathBuf, PathError>
         return Err(PathError::NotAbsolute);
     }
 
+    let configured_root = root;
     let root = tokio::fs::canonicalize(root)
         .await
         .map_err(PathError::Root)?;
@@ -54,7 +55,11 @@ pub async fn resolve(root: &Path, requested: &str) -> Result<PathBuf, PathError>
         Ok(p) => p,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // Do not reveal whether a path outside the root exists.
-            return Err(if lexically_inside(&root, requested) {
+            // The root may itself be a symlink: accept either spelling.
+            let inside = [configured_root, root.as_path()]
+                .iter()
+                .any(|r| lexically_inside(r, requested));
+            return Err(if inside {
                 PathError::NotFound
             } else {
                 PathError::OutsideRoot
@@ -160,6 +165,18 @@ mod tests {
             resolve(&root, "/definitely/not/here.mkv").await,
             Err(PathError::OutsideRoot)
         ));
+    }
+
+    #[tokio::test]
+    async fn missing_file_under_a_symlinked_root_is_not_found() {
+        let (b, root, _) = setup();
+        let link = b.path().join("media-link");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        let real = root.canonicalize().unwrap();
+        for p in [link.join("Movies/none.mkv"), real.join("Movies/none.mkv")] {
+            let got = resolve(&link, &s(&p)).await;
+            assert!(matches!(got, Err(PathError::NotFound)), "{p:?}: {got:?}");
+        }
     }
 
     #[tokio::test]
