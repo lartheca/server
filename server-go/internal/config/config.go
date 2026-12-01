@@ -10,6 +10,7 @@ import (
 const (
 	DefaultHTTPAddr     = ":7700"
 	DefaultEngineSocket = "/run/lartheca/engine.sock"
+	DefaultStreamSocket = "/run/lartheca/stream.sock"
 	DefaultConfigDir    = "/config"
 	DefaultMediaDir     = "/media"
 )
@@ -19,6 +20,7 @@ const (
 type Config struct {
 	HTTPAddr      string
 	EngineSocket  string
+	StreamSocket  string // engine HTTP socket, proxied under /stream/
 	ConfigDir     string
 	MediaDir      string
 	ShutdownGrace time.Duration
@@ -45,6 +47,7 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 	return Config{
 		HTTPAddr:      get("LARTHECA_HTTP_ADDR", DefaultHTTPAddr),
 		EngineSocket:  get("LARTHECA_ENGINE_SOCKET", DefaultEngineSocket),
+		StreamSocket:  get("LARTHECA_ENGINE_HTTP_SOCKET", DefaultStreamSocket),
 		ConfigDir:     get("LARTHECA_CONFIG_DIR", DefaultConfigDir),
 		MediaDir:      get("LARTHECA_MEDIA_DIR", DefaultMediaDir),
 		ShutdownGrace: grace,

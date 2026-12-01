@@ -23,10 +23,14 @@ service EngineService {
   // or unsupported media), DEADLINE_EXCEEDED.
   rpc Probe(ProbeRequest) returns (ProbeResponse);
 
-  // Open a playback session (Direct Play or HLS transcode).
+  // Open a playback session. The streaming token (32 to 512 printable ASCII
+  // characters) must then be sent on every HTTP request of the session, as
+  // `?token=` or `Authorization: Bearer`. Sessions idle for 4 hours close.
+  // Direct Play is implemented; HLS returns UNIMPLEMENTED, or
+  // FAILED_PRECONDITION when transcoding is disabled.
   rpc StartSession(StartSessionRequest) returns (StartSessionResponse);
 
-  // Close a playback session and release its resources.
+  // Close a playback session and release its resources. NOT_FOUND if unknown.
   rpc StopSession(StopSessionRequest) returns (StopSessionResponse);
 }
 
@@ -105,7 +109,8 @@ enum PlaybackMode {
 
 message StartSessionResponse {
   string session_id = 1;
-  // Path, relative to the public streaming endpoint, that the client should open.
+  // Path the client should open, e.g. "/stream/{session_id}/file". server-go
+  // proxies /stream/ to the engine's HTTP socket.
   string playback_path = 2;
 }
 

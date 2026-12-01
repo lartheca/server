@@ -4,22 +4,30 @@ use tonic::{Request, Response, Status};
 
 use crate::config::Config;
 use crate::media_path::{self, PathError};
+use crate::pb::PlaybackMode;
 use crate::pb::{
     HealthRequest, HealthResponse, ProbeRequest, ProbeResponse, StartSessionRequest,
     StartSessionResponse, StopSessionRequest, StopSessionResponse,
     engine_service_server::EngineService,
 };
 use crate::probe::{self, ProbeError};
+use crate::sessions::{Mode, Sessions};
 
 pub struct Engine {
     cfg: Config,
+    sessions: Sessions,
 }
 
 impl Engine {
-    pub fn new(cfg: Config) -> Self {
-        Self { cfg }
+    pub fn new(cfg: Config, sessions: Sessions) -> Self {
+        Self { cfg, sessions }
     }
 }
+
+/// Tokens are opaque to the engine, but must look like something server-go
+/// generated: long enough to be unguessable, short enough to fit a URL.
+const MIN_TOKEN_LEN: usize = 32;
+const MAX_TOKEN_LEN: usize = 512;
 
 async fn ffmpeg_available() -> bool {
     tokio::process::Command::new("ffmpeg")
@@ -60,16 +68,53 @@ impl EngineService for Engine {
 
     async fn start_session(
         &self,
-        _req: Request<StartSessionRequest>,
+        req: Request<StartSessionRequest>,
     ) -> Result<Response<StartSessionResponse>, Status> {
-        Err(Status::unimplemented("start_session: not implemented yet"))
+        let req = req.into_inner();
+        let token_len = req.streaming_token.len();
+        if !(MIN_TOKEN_LEN..=MAX_TOKEN_LEN).contains(&token_len)
+            || !req.streaming_token.bytes().all(|b| b.is_ascii_graphic())
+        {
+            return Err(Status::invalid_argument(
+                "streaming_token must be 32 to 512 printable ASCII characters",
+            ));
+        }
+        let mode = match PlaybackMode::try_from(req.mode) {
+            Ok(PlaybackMode::DirectPlay) => Mode::DirectPlay,
+            Ok(PlaybackMode::HlsTranscode) => {
+                if !self.cfg.transcoding_enabled {
+                    return Err(Status::failed_precondition(
+                        "transcoding is disabled on this server",
+                    ));
+                }
+                return Err(Status::unimplemented(
+                    "HLS transcoding: not implemented yet",
+                ));
+            }
+            _ => return Err(Status::invalid_argument("mode must be set")),
+        };
+
+        let path = media_path::resolve(&self.cfg.media_dir, &req.path)
+            .await
+            .map_err(path_status)?;
+        let id = self.sessions.open(req.streaming_token, path, mode).await;
+        tracing::info!(session = %id, ?mode, "playback session opened");
+        Ok(Response::new(StartSessionResponse {
+            playback_path: format!("/stream/{id}/file"),
+            session_id: id,
+        }))
     }
 
     async fn stop_session(
         &self,
-        _req: Request<StopSessionRequest>,
+        req: Request<StopSessionRequest>,
     ) -> Result<Response<StopSessionResponse>, Status> {
-        Err(Status::unimplemented("stop_session: not implemented yet"))
+        let id = req.into_inner().session_id;
+        if !self.sessions.close(&id).await {
+            return Err(Status::not_found("no such session"));
+        }
+        tracing::info!(session = %id, "playback session closed");
+        Ok(Response::new(StopSessionResponse {}))
     }
 }
 
@@ -99,7 +144,100 @@ mod tests {
     fn engine(media_dir: PathBuf) -> Engine {
         let mut cfg = Config::from_lookup(|_| None);
         cfg.media_dir = media_dir;
-        Engine::new(cfg)
+        Engine::new(cfg, Sessions::new())
+    }
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    fn start(path: String, mode: PlaybackMode, token: &str) -> Request<StartSessionRequest> {
+        Request::new(StartSessionRequest {
+            streaming_token: token.into(),
+            path,
+            mode: mode as i32,
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn session_lifecycle() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("film.mkv");
+        std::fs::write(&file, b"data").unwrap();
+        let e = engine(dir.path().to_path_buf());
+
+        let resp = e
+            .start_session(start(
+                file.display().to_string(),
+                PlaybackMode::DirectPlay,
+                TOKEN,
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            resp.playback_path,
+            format!("/stream/{}/file", resp.session_id)
+        );
+        assert!(
+            e.sessions
+                .authorize(&resp.session_id, TOKEN)
+                .await
+                .is_some()
+        );
+
+        let stop = |id: String| Request::new(StopSessionRequest { session_id: id });
+        e.stop_session(stop(resp.session_id.clone())).await.unwrap();
+        assert_eq!(
+            e.stop_session(stop(resp.session_id))
+                .await
+                .unwrap_err()
+                .code(),
+            Code::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn start_session_rejections() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("film.mkv");
+        std::fs::write(&file, b"data").unwrap();
+        let f = file.display().to_string();
+        let e = engine(dir.path().to_path_buf());
+
+        let cases = [
+            (
+                start(f.clone(), PlaybackMode::DirectPlay, "short"),
+                Code::InvalidArgument,
+            ),
+            (
+                start(f.clone(), PlaybackMode::Unspecified, TOKEN),
+                Code::InvalidArgument,
+            ),
+            (
+                start(f.clone(), PlaybackMode::HlsTranscode, TOKEN),
+                Code::Unimplemented,
+            ),
+            (
+                start("/etc/passwd".into(), PlaybackMode::DirectPlay, TOKEN),
+                Code::PermissionDenied,
+            ),
+        ];
+        for (req, code) in cases {
+            assert_eq!(e.start_session(req).await.unwrap_err().code(), code);
+        }
+        assert_eq!(e.sessions.len().await, 0, "no session leaked");
+
+        let mut cfg = Config::from_lookup(|_| None);
+        cfg.media_dir = dir.path().to_path_buf();
+        cfg.transcoding_enabled = false;
+        let off = Engine::new(cfg, Sessions::new());
+        assert_eq!(
+            off.start_session(start(f, PlaybackMode::HlsTranscode, TOKEN))
+                .await
+                .unwrap_err()
+                .code(),
+            Code::FailedPrecondition
+        );
     }
 
     #[tokio::test]

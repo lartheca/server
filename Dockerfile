@@ -82,6 +82,7 @@ RUN chmod +x /etc/s6-overlay/s6-rc.d/*/run /etc/s6-overlay/s6-rc.d/*/finish
 
 ENV LARTHECA_HTTP_ADDR=":7700" \
     LARTHECA_ENGINE_SOCKET="/run/lartheca/engine.sock" \
+    LARTHECA_ENGINE_HTTP_SOCKET="/run/lartheca/stream.sock" \
     LARTHECA_CONFIG_DIR="/config" \
     LARTHECA_MEDIA_DIR="/media" \
     LARTHECA_TRANSCODING="true" \
