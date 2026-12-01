@@ -22,6 +22,6 @@ Every pull request that changes behavior, the API, the database schema or the Do
 - `server-go`: configuration from `LARTHECA_*` environment variables, `GET /api/v1/health` returning `ok` (200) or `degraded` (503) depending on engine reachability, graceful shutdown.
 - Contracts: internal `engine.proto` and public OpenAPI 3.1 v1 (health, auth, libraries, media, progress).
 - `migrations/0001_init.sql`: schema covering the five universes, per-library grants, forced restriction of adult libraries, progress, encrypted secrets, integrations, requests, audit log.
-- Docker image: multi-stage build with cargo-chef caching, s6-overlay supervision (engine before API, container stops after 5 consecutive crashes of a service), `linux/amd64` and `linux/arm64`.
+- Docker image: multi-stage build with cargo-chef caching, s6-overlay supervision (engine before API, container stops after 5 consecutive crashes of a service, signals included; 60 s of uptime resets the count), `linux/amd64` and `linux/arm64`.
 - CI: Go and Rust format, lint and tests, SQL migration and OpenAPI validation, multi-arch image build.
 - `README.md`, `CHANGELOG.md`, `CLAUDE.md`.

@@ -60,6 +60,8 @@ jobs:
             echo "== $f"
             sqlite3 :memory: < "$f"
           done
+      - name: s6 crash-loop scripts
+        run: sh tests/s6_finish_test.sh
       - name: Lint OpenAPI
         run: npx --yes @redocly/cli@1 lint contracts/openapi/lartheca.v1.yaml
 
