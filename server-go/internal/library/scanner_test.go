@@ -202,6 +202,35 @@ func TestUnmountedRootDoesNotWipeLibrary(t *testing.T) {
 	}
 }
 
+func TestUnreadableFolderDoesNotFlagItsFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "locked/Film (2000).mkv", 1)
+	write(t, root, "Other (2001).mkv", 1)
+	st := newMemStore()
+	sc := &Scanner{Store: st}
+	lib := Library{ID: "l", Universe: "video", Paths: []string{root}}
+	if _, err := sc.Scan(context.Background(), lib); err != nil {
+		t.Fatal(err)
+	}
+
+	locked := filepath.Join(root, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if _, err := os.ReadDir(locked); err == nil {
+		t.Skip("permissions are not enforced (running as root)")
+	}
+
+	rep, err := sc.Scan(context.Background(), lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Missing != 0 || len(rep.FileErrors) != 1 {
+		t.Errorf("report = %+v, want no missing file and one error", rep)
+	}
+}
+
 func TestScanRejectsOtherUniverses(t *testing.T) {
 	sc := Scanner{Store: newMemStore()}
 	if _, err := sc.Scan(context.Background(), Library{Universe: "music"}); err != ErrUnsupportedUniverse {

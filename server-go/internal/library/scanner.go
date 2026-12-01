@@ -94,13 +94,15 @@ func (s *Scanner) Scan(ctx context.Context, lib Library) (Report, error) {
 		return rep, fmt.Errorf("load known files: %w", err)
 	}
 	seen := make(map[string]bool, len(known))
-	var unreadableRoots []string
+	// Roots and folders that could not be read: nothing under them is known to
+	// be gone.
+	var unreadable []string
 
 	for _, root := range lib.Paths {
 		if err := checkRoot(root); err != nil {
 			log.Warn("library root unavailable, skipping", "library", lib.ID, "root", root, "err", err)
 			rep.FileErrors = append(rep.FileErrors, err)
-			unreadableRoots = append(unreadableRoots, root)
+			unreadable = append(unreadable, root)
 			continue
 		}
 		walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -109,6 +111,7 @@ func (s *Scanner) Scan(ctx context.Context, lib Library) (Report, error) {
 			}
 			if err != nil {
 				rep.FileErrors = append(rep.FileErrors, err)
+				unreadable = append(unreadable, path)
 				if d != nil && d.IsDir() {
 					return fs.SkipDir
 				}
@@ -140,7 +143,7 @@ func (s *Scanner) Scan(ctx context.Context, lib Library) (Report, error) {
 
 	var missing []string
 	for path, rec := range known {
-		if seen[path] || rec.Missing || underAny(path, unreadableRoots) {
+		if seen[path] || rec.Missing || underAny(path, unreadable) {
 			continue
 		}
 		missing = append(missing, rec.ID)
