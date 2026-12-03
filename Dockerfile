@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # ----------------------------------------------------------------- go: build --
 FROM golang:${GO_VERSION}-${DEBIAN_RELEASE} AS go-build
 WORKDIR /src/server-go
-COPY server-go/go.mod ./
+COPY server-go/go.mod server-go/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 COPY server-go/ ./
