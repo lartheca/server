@@ -29,10 +29,19 @@ run-api:
 image:
 	docker build -t lartheca/server:dev .
 
-## proto: generate the Go gRPC client for the engine contract.
-## Needs protoc, protoc-gen-go and protoc-gen-go-grpc on PATH.
+## proto: regenerate the Go gRPC client for the engine contract
+## (server-go/internal/gen, committed). Needs protoc; installs the pinned
+## plugins into GOBIN. Keep these versions in step with server-go/go.mod.
+PROTOC_GEN_GO ?= v1.36.12
+PROTOC_GEN_GO_GRPC ?= v1.6.1
+GOBIN ?= $(shell go env GOPATH)/bin
+
 proto:
+	go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO)
+	go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC)
 	protoc -I contracts/protobuf \
+	  --plugin=protoc-gen-go=$(GOBIN)/protoc-gen-go \
+	  --plugin=protoc-gen-go-grpc=$(GOBIN)/protoc-gen-go-grpc \
 	  --go_out=server-go --go_opt=module=github.com/lartheca/server/server-go \
 	  --go-grpc_out=server-go --go-grpc_opt=module=github.com/lartheca/server/server-go \
 	  contracts/protobuf/lartheca/engine/v1/engine.proto

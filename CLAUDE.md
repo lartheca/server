@@ -58,4 +58,4 @@ Stop and ask before you:
 
 ## Current state
 
-V0 scaffolding. See `CHANGELOG.md` for what exists and the [roadmap](https://github.com/lartheca/docs/blob/main/roadmap.md) for what comes next. The Go gRPC client is not generated yet (`make proto`); until then `server-go` only checks that the engine socket accepts connections.
+V0 scaffolding. See `CHANGELOG.md` for what exists and the [roadmap](https://github.com/lartheca/docs/blob/main/roadmap.md) for what comes next. The Go gRPC client is generated into `server-go/internal/gen` and committed: after changing `engine.proto`, run `make proto` and commit the result. `server-go` uses it for the health check only so far.
