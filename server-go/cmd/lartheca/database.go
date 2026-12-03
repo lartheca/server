@@ -19,7 +19,7 @@ func openDatabase(ctx context.Context, cfg config.Config, log *slog.Logger) (*st
 	if err := os.MkdirAll(filepath.Dir(cfg.Database.Path), 0o700); err != nil {
 		return nil, fmt.Errorf("create database folder: %w", err)
 	}
-	st, err := store.Open(ctx, cfg.Database.Path)
+	st, err := store.Open(ctx, store.Options{Dialect: store.SQLite, DSN: cfg.Database.Path, MaxConns: 1})
 	if err != nil {
 		return nil, fmt.Errorf("open database %s: %w", cfg.Database.Path, err)
 	}

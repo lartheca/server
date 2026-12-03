@@ -25,10 +25,18 @@ FROM media_files f
 JOIN media_items i ON i.id = f.media_item_id
 WHERE i.library_id = ?`
 
-	qFindItem = `
+	qFindItemByTitle = `
 SELECT id FROM media_items
-WHERE library_id = ? AND kind = ? AND title = ? AND year IS ?
-  AND parent_id IS ? AND index_number IS ?
+WHERE library_id = ? AND kind = ? AND title = ? AND year IS NOT DISTINCT FROM ?
+  AND parent_id IS NOT DISTINCT FROM ? AND index_number IS NOT DISTINCT FROM ?
+LIMIT 1`
+
+	// Episodes are identified by their number, not their title, which
+	// metadata providers may rename later.
+	qFindItemByIndex = `
+SELECT id FROM media_items
+WHERE library_id = ? AND kind = ? AND year IS NOT DISTINCT FROM ?
+  AND parent_id IS NOT DISTINCT FROM ? AND index_number IS NOT DISTINCT FROM ?
 LIMIT 1`
 
 	qInsertItem = `
@@ -49,7 +57,7 @@ UPDATE media_files SET missing_since = ? WHERE id = ? AND missing_since IS NULL`
 )
 
 func (s *Store) Files(ctx context.Context, libraryID string) (map[string]library.FileRecord, error) {
-	rows, err := s.db.QueryContext(ctx, qLibraryFiles, libraryID)
+	rows, err := s.db.QueryContext(ctx, s.q(qLibraryFiles), libraryID)
 	if err != nil {
 		return nil, err
 	}
@@ -58,12 +66,8 @@ func (s *Store) Files(ctx context.Context, libraryID string) (map[string]library
 	out := map[string]library.FileRecord{}
 	for rows.Next() {
 		var r library.FileRecord
-		var mtime string
-		if err := rows.Scan(&r.ID, &r.ItemID, &r.Path, &r.Size, &mtime, &r.Missing); err != nil {
+		if err := rows.Scan(&r.ID, &r.ItemID, &r.Path, &r.Size, dbTime{&r.MTime}, &r.Missing); err != nil {
 			return nil, err
-		}
-		if r.MTime, err = parseTime(mtime); err != nil {
-			return nil, fmt.Errorf("file %s: bad mtime %q: %w", r.ID, mtime, err)
 		}
 		out[r.Path] = r
 	}
@@ -74,7 +78,7 @@ func (s *Store) EnsureMovie(ctx context.Context, libraryID string, m library.Mov
 	var id string
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		id, err = ensureItem(ctx, tx, item{
+		id, err = s.ensureItem(ctx, tx, item{
 			library: libraryID, kind: "movie", title: m.Title, year: nullInt(m.Year),
 		})
 		return err
@@ -85,13 +89,13 @@ func (s *Store) EnsureMovie(ctx context.Context, libraryID string, m library.Mov
 func (s *Store) EnsureEpisode(ctx context.Context, libraryID string, e library.Episode) (string, error) {
 	var id string
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		seriesID, err := ensureItem(ctx, tx, item{
+		seriesID, err := s.ensureItem(ctx, tx, item{
 			library: libraryID, kind: "series", title: e.Series, year: nullInt(e.SeriesYear),
 		})
 		if err != nil {
 			return err
 		}
-		seasonID, err := ensureItem(ctx, tx, item{
+		seasonID, err := s.ensureItem(ctx, tx, item{
 			library: libraryID, kind: "season", parent: seriesID,
 			title: seasonTitle(e.Season), index: sql.NullInt64{Int64: int64(e.Season), Valid: true},
 		})
@@ -107,13 +111,11 @@ func (s *Store) EnsureEpisode(ctx context.Context, libraryID string, e library.E
 		if title == "" {
 			title = fmt.Sprintf("Episode %d", e.Episode)
 		}
-		id, err = ensureItem(ctx, tx, item{
+		id, err = s.ensureItem(ctx, tx, item{
 			library: libraryID, kind: "episode", parent: seasonID, title: title,
-			index:       sql.NullInt64{Int64: int64(e.Episode), Valid: true},
-			parentIndex: sql.NullInt64{Int64: int64(e.Season), Valid: true},
-			metadata:    meta,
-			// Episodes are identified by their number, not their title, which
-			// metadata providers may rename later.
+			index:        sql.NullInt64{Int64: int64(e.Episode), Valid: true},
+			parentIndex:  sql.NullInt64{Int64: int64(e.Season), Valid: true},
+			metadata:     meta,
 			matchByIndex: true,
 		})
 		return err
@@ -122,12 +124,12 @@ func (s *Store) EnsureEpisode(ctx context.Context, libraryID string, e library.E
 }
 
 func (s *Store) AddFile(ctx context.Context, itemID string, f library.FileInfo) error {
-	_, err := s.db.ExecContext(ctx, qInsertFile, NewID(), itemID, f.Path, f.Size, formatTime(f.MTime))
+	_, err := s.db.ExecContext(ctx, s.q(qInsertFile), NewID(), itemID, f.Path, f.Size, timeArg(f.MTime))
 	return err
 }
 
 func (s *Store) UpdateFile(ctx context.Context, fileID string, f library.FileInfo) error {
-	res, err := s.db.ExecContext(ctx, qUpdateFile, f.Size, formatTime(f.MTime), fileID)
+	res, err := s.db.ExecContext(ctx, s.q(qUpdateFile), f.Size, timeArg(f.MTime), fileID)
 	if err != nil {
 		return err
 	}
@@ -139,12 +141,12 @@ func (s *Store) UpdateFile(ctx context.Context, fileID string, f library.FileInf
 
 func (s *Store) MarkMissing(ctx context.Context, fileIDs []string, at time.Time) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(ctx, qMarkMissing)
+		stmt, err := tx.PrepareContext(ctx, s.q(qMarkMissing))
 		if err != nil {
 			return err
 		}
 		defer stmt.Close()
-		ts := formatTime(at)
+		ts := timeArg(at)
 		for _, id := range fileIDs {
 			if _, err := stmt.ExecContext(ctx, ts, id); err != nil {
 				return err
@@ -163,16 +165,15 @@ type item struct {
 	matchByIndex                 bool
 }
 
-func ensureItem(ctx context.Context, tx *sql.Tx, it item) (string, error) {
+func (s *Store) ensureItem(ctx context.Context, tx *sql.Tx, it item) (string, error) {
 	parent := sql.NullString{String: it.parent, Valid: it.parent != ""}
 
-	q, args := qFindItem, []any{it.library, it.kind, it.title, it.year, parent, it.index}
+	q, args := qFindItemByTitle, []any{it.library, it.kind, it.title, it.year, parent, it.index}
 	if it.matchByIndex {
-		q = strings.Replace(qFindItem, "AND title = ? ", "", 1)
-		args = []any{it.library, it.kind, it.year, parent, it.index}
+		q, args = qFindItemByIndex, []any{it.library, it.kind, it.year, parent, it.index}
 	}
 	var id string
-	switch err := tx.QueryRowContext(ctx, q, args...).Scan(&id); {
+	switch err := tx.QueryRowContext(ctx, s.q(q), args...).Scan(&id); {
 	case err == nil:
 		return id, nil
 	case !errors.Is(err, sql.ErrNoRows):
@@ -183,7 +184,7 @@ func ensureItem(ctx context.Context, tx *sql.Tx, it item) (string, error) {
 		it.metadata = "{}"
 	}
 	id = NewID()
-	_, err := tx.ExecContext(ctx, qInsertItem,
+	_, err := tx.ExecContext(ctx, s.q(qInsertItem),
 		id, it.library, parent, it.kind, it.title, SortTitle(it.title),
 		it.year, it.index, it.parentIndex, it.metadata)
 	return id, err
