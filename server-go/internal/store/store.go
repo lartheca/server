@@ -1,7 +1,14 @@
-// Package store is the SQLite persistence layer of server-go (ADR-0006).
+// Package store is the persistence layer of server-go: SQLite by default,
+// PostgreSQL as an option (ADR-0006, ADR-0013).
 //
-// It is written against database/sql only. The SQLite driver is registered in
-// driver.go; until a driver is added, Open fails with ErrNoDriver.
+// It is written against database/sql only; drivers are registered in
+// driver.go. One set of hand-written queries serves both databases:
+//   - write ? placeholders and pass every query through s.q;
+//   - pass booleans and times as parameters (times through timeArg, read
+//     back with dbTime), never as 1/0 or strftime/now() in the SQL;
+//   - compare nullable values with IS NOT DISTINCT FROM ?.
+//
+// Store tests run on every available database (forEachDB).
 package store
 
 import (
@@ -19,23 +26,41 @@ import (
 	"time"
 )
 
-// DriverName is the database/sql driver used by Open.
+// DriverName is the database/sql driver used for SQLite.
 const DriverName = "sqlite"
 
-// ErrNoDriver means no SQLite driver is compiled in (see driver.go).
-var ErrNoDriver = errors.New("store: no SQLite driver registered (see internal/store/driver.go)")
+// ErrNoDriver means the dialect's driver is not compiled in (see driver.go).
+var ErrNoDriver = errors.New("store: database driver not registered (see internal/store/driver.go)")
 
 // Store wraps the database handle.
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	dialect Dialect
 }
 
-// Open opens (or creates) the database file and configures it for WAL mode.
-func Open(ctx context.Context, path string) (*Store, error) {
-	if !slices.Contains(sql.Drivers(), DriverName) {
+// Options says which database Open connects to.
+type Options struct {
+	Dialect Dialect
+	// DSN is the SQLite file path, or the PostgreSQL connection string
+	// (secret: never logged nor put in an error).
+	DSN      string
+	MaxConns int // PostgreSQL pool size; SQLite always uses one connection
+}
+
+// Open connects to the database. A SQLite file is created if missing and
+// configured for WAL mode.
+func Open(ctx context.Context, o Options) (*Store, error) {
+	driver, err := o.Dialect.driverName()
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(sql.Drivers(), driver) {
 		return nil, ErrNoDriver
 	}
-	db, err := sql.Open(DriverName, path)
+	if o.Dialect != SQLite {
+		return nil, fmt.Errorf("store: %s support is not built yet", o.Dialect)
+	}
+	db, err := sql.Open(driver, o.DSN)
 	if err != nil {
 		return nil, err
 	}
@@ -52,24 +77,31 @@ func Open(ctx context.Context, path string) (*Store, error) {
 			return nil, fmt.Errorf("%s: %w", pragma, err)
 		}
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dialect: SQLite}, nil
 }
 
 // FromDB wraps an existing handle (tests, tools).
-func FromDB(db *sql.DB) *Store { return &Store{db: db} }
+func FromDB(db *sql.DB, d Dialect) *Store { return &Store{db: db, dialect: d} }
+
+// Dialect is the database the store talks to.
+func (s *Store) Dialect() Dialect { return s.dialect }
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// Migrate applies, in order, every NNNN_*.sql file of dir that has not been
-// applied yet. Each file runs in its own transaction. Applied migrations are
-// never re-run or edited (CLAUDE.md).
+// Migrate applies, in order, every NNNN_*.sql file of the dialect's
+// subfolder of dir (dir/sqlite or dir/postgres) that has not been applied
+// yet. Each file runs in its own transaction. Applied migrations are never
+// re-run or edited (CLAUDE.md).
 func (s *Store) Migrate(ctx context.Context, dir string) (applied []string, err error) {
+	// No column default: SQLite and PostgreSQL spell "now" differently.
+	// Databases created before 0.x keep their table, which has one.
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    TEXT PRIMARY KEY,
-		applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+		applied_at TEXT NOT NULL
 	)`); err != nil {
 		return nil, err
 	}
+	dir = filepath.Join(dir, string(s.dialect))
 
 	files, err := filepath.Glob(filepath.Join(dir, "[0-9][0-9][0-9][0-9]_*.sql"))
 	if err != nil {
@@ -83,7 +115,7 @@ func (s *Store) Migrate(ctx context.Context, dir string) (applied []string, err 
 	for _, f := range files {
 		version := strings.TrimSuffix(filepath.Base(f), ".sql")
 		var n int
-		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations WHERE version = ?`, version).Scan(&n); err != nil {
+		if err := s.db.QueryRowContext(ctx, s.q(`SELECT count(*) FROM schema_migrations WHERE version = ?`), version).Scan(&n); err != nil {
 			return applied, err
 		}
 		if n > 0 {
@@ -97,7 +129,7 @@ func (s *Store) Migrate(ctx context.Context, dir string) (applied []string, err 
 			if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version) VALUES (?)`, version)
+			_, err := tx.ExecContext(ctx, s.q(`INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)`), version, timeArg(time.Now()))
 			return err
 		}); err != nil {
 			return applied, fmt.Errorf("migration %s: %w", version, err)
@@ -131,9 +163,3 @@ func NewID() string {
 	h := hex.EncodeToString(b[:])
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
-
-const timeLayout = "2006-01-02T15:04:05.000Z"
-
-func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
-
-func parseTime(s string) (time.Time, error) { return time.Parse(timeLayout, s) }
