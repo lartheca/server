@@ -1,13 +1,8 @@
 package store
 
-// The SQLite driver is registered here, under the name "sqlite" (DriverName).
+// The SQLite driver, registered under the name "sqlite" (DriverName).
 //
-// Not added yet: the module proxy was unreachable when this package was
-// written. Recommended driver: modernc.org/sqlite (pure Go, so the image keeps
-// CGO_ENABLED=0 and cross-compiles without a C toolchain). To enable:
-//
-//	cd server-go && go get modernc.org/sqlite
-//
-// then uncomment the import below. The store tests stop skipping once it is in.
-//
-// import _ "modernc.org/sqlite"
+// modernc.org/sqlite is pure Go: the image keeps CGO_ENABLED=0 and
+// cross-compiles without a C toolchain. v1.46.1 is the newest release that
+// still builds with Go 1.24, the version the image uses.
+import _ "modernc.org/sqlite"
