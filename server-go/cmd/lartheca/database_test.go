@@ -14,7 +14,7 @@ func TestOpenDatabaseCreatesAndMigrates(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "config") // does not exist yet
 	cfg := config.Config{
-		DatabasePath:  filepath.Join(dir, "lartheca.db"),
+		Database:      config.Database{Kind: config.KindSQLite, Path: filepath.Join(dir, "lartheca.db"), MaxConns: 1},
 		MigrationsDir: filepath.Join("..", "..", "..", "migrations"),
 	}
 	log := slog.New(slog.DiscardHandler)
@@ -48,7 +48,7 @@ func TestOpenDatabaseCreatesAndMigrates(t *testing.T) {
 
 func TestOpenDatabaseFailsWithoutMigrations(t *testing.T) {
 	cfg := config.Config{
-		DatabasePath:  filepath.Join(t.TempDir(), "lartheca.db"),
+		Database:      config.Database{Kind: config.KindSQLite, Path: filepath.Join(t.TempDir(), "lartheca.db"), MaxConns: 1},
 		MigrationsDir: filepath.Join(t.TempDir(), "none"),
 	}
 	if st, err := openDatabase(context.Background(), cfg, slog.New(slog.DiscardHandler)); err == nil {
