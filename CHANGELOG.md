@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Optional PostgreSQL (ADR-0013). `LARTHECA_DATABASE_URL` chooses the database: empty keeps SQLite in `LARTHECA_CONFIG_DIR`, `sqlite:/absolute/path.db` moves the file, `postgres://…` or `postgresql://…` uses PostgreSQL, and any other value stops the server. `LARTHECA_DATABASE_MAX_CONNS` sets the PostgreSQL pool (default 10). The connection string is never logged: the log shows the database kind and host only. Every store test runs on both databases in CI.
+
 - Direct Play sessions. `StartSession` checks the streaming token (32 to 512 printable ASCII characters) and the path (same confinement as `Probe`), and returns `/stream/{session}/file`. `StopSession` closes it; sessions idle for 4 hours are closed automatically. HLS returns `UNIMPLEMENTED`, or `FAILED_PRECONDITION` when transcoding is disabled.
 - `stream-rust`: HTTP byte server on a second Unix socket (`LARTHECA_ENGINE_HTTP_SOCKET`): `GET`/`HEAD`, single `Range` requests (206/416), token via `?token=` or `Authorization: Bearer`, compared in constant time. Wrong token and unknown session both answer 404; a file deleted, or replaced by a symlink, during a session answers 410 (the path is checked on every request). On shutdown, streams still open are cut after a grace period instead of blocking either process.
 - `server-go`: `/stream/` reverse proxy to the engine socket, unbuffered, cookies stripped; 502 if the engine is down. The container still exposes a single port.
@@ -32,3 +34,7 @@ Every pull request that changes behavior, the API, the database schema or the Do
 - Docker image: multi-stage build with cargo-chef caching, s6-overlay supervision (engine before API, container stops after 5 consecutive crashes of a service, signals included; 60 s of uptime resets the count), `linux/amd64` and `linux/arm64`.
 - CI: Go and Rust format, lint and tests, SQL migration and OpenAPI validation, multi-arch image build.
 - `README.md`, `CHANGELOG.md`, `CLAUDE.md`.
+
+### Changed
+
+- Migrations moved to `migrations/sqlite/` (unchanged; existing databases re-apply nothing) next to the new `migrations/postgres/`. `LARTHECA_MIGRATIONS_DIR` still names the parent folder; a custom value must now contain the `sqlite/` (or `postgres/`) subfolder.

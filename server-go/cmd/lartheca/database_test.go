@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lartheca/server/server-go/internal/config"
@@ -54,5 +56,45 @@ func TestOpenDatabaseFailsWithoutMigrations(t *testing.T) {
 	if st, err := openDatabase(context.Background(), cfg, slog.New(slog.DiscardHandler)); err == nil {
 		st.Close()
 		t.Fatal("started without any migration, want an error")
+	}
+}
+
+// The PostgreSQL URL carries a password: a failed start must not print it.
+func TestOpenDatabaseErrorHidesPassword(t *testing.T) {
+	var logs bytes.Buffer
+	cfg := config.Config{
+		Database:      config.Database{Kind: config.KindPostgres, URL: "postgres://u:hunter2@127.0.0.1:1/x?connect_timeout=1", MaxConns: 10},
+		MigrationsDir: filepath.Join("..", "..", "..", "migrations"),
+	}
+	st, err := openDatabase(context.Background(), cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err == nil {
+		st.Close()
+		t.Fatal("opened a database on a closed port")
+	}
+	for _, out := range []string{err.Error(), logs.String()} {
+		if strings.Contains(out, "hunter2") || strings.Contains(out, "u:") {
+			t.Fatalf("output leaks credentials: %q", out)
+		}
+	}
+	if !strings.Contains(err.Error(), "postgres 127.0.0.1:1/x") {
+		t.Errorf("error %q does not name the database", err)
+	}
+}
+
+func TestOpenDatabaseLogsKindOnly(t *testing.T) {
+	var logs bytes.Buffer
+	path := filepath.Join(t.TempDir(), "lartheca.db")
+	cfg := config.Config{
+		Database:      config.Database{Kind: config.KindSQLite, Path: path, MaxConns: 1},
+		MigrationsDir: filepath.Join("..", "..", "..", "migrations"),
+	}
+	st, err := openDatabase(context.Background(), cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	line := logs.String()
+	if !strings.Contains(line, `database="sqlite `+path+`"`) || !strings.Contains(line, "migrations_applied=[0001_init]") {
+		t.Fatalf("log line %q", line)
 	}
 }
