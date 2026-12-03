@@ -38,7 +38,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
         "503":
-          description: The media engine is unreachable
+          description: The media engine is unreachable or not answering
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }

@@ -9,7 +9,7 @@ Self-hosted, open-source and sovereign media server. One Docker image, two proce
 
 They talk over gRPC on a Unix socket, supervised by s6-overlay. Design and decisions: [lartheca/docs](https://github.com/lartheca/docs) (architecture, ADR-0002 to ADR-0006).
 
-**Status:** V0 scaffolding. The engine serves `Health`, `Probe` and Direct Play sessions (`StartSession`, `StopSession`, HTTP Range streaming under `/stream/`); the API serves `GET /api/v1/health`, which reports whether the engine is reachable.
+**Status:** V0 scaffolding. The engine serves `Health`, `Probe` and Direct Play sessions (`StartSession`, `StopSession`, HTTP Range streaming under `/stream/`); the API serves `GET /api/v1/health`, which reports whether the engine answers its gRPC `Health` call.
 
 ## Layout
 
