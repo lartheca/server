@@ -78,7 +78,10 @@ var (
 	// "Season 1", "Saison 01", "S01" folders.
 	reSeasonDir = regexp.MustCompile(`(?i)^(?:season|saison|series|staffel|temporada)?[\s._-]*s?(\d{1,3})$`)
 	// Quality and release tokens that end a title.
-	reJunk = regexp.MustCompile(`(?i)[\s._-](?:2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr|bluray|blu-ray|bdrip|brrip|web-?dl|webrip|hdtv|dvdrip|remux|x26[45]|h\.?26[45]|hevc|avc|multi|vff|vfq|vostfr|truefrench|french|proper|repack)\b.*$`)
+	reJunk = regexp.MustCompile(`(?i)[\s._-](?:2160p|1080p|1080i|720p|576p|480p|4k|uhd|hdr|bluray|blu-ray|bdrip|brrip|web-?dl|webrip|hdtv|dvdrip|remux|x26[45]|h\.?26[45]|hevc|avc|multi|vff|vfq|vostfr|truefrench|repack)\b.*$`)
+	// Release tags that are also ordinary words ("The French Connection"):
+	// dropped only when nothing but tags follows them.
+	reTrailingWords = regexp.MustCompile(`(?i)(?:[\s._-]+(?:french|multi|proper))+[\s._-]*$`)
 )
 
 // cleanTitle turns "The.Matrix" or "The_Matrix " into "The Matrix".
@@ -90,6 +93,7 @@ func cleanTitle(s string) string {
 	// Leading space so a title that starts with a junk token ("720p.HDTV") is
 	// emptied too.
 	s = reJunk.ReplaceAllString(" "+s, "")
+	s = reTrailingWords.ReplaceAllString(s, "")
 	if dotted {
 		s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
 	}
