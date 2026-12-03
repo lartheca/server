@@ -24,7 +24,9 @@ run-engine:
 	cd stream-rust && LARTHECA_ENGINE_SOCKET=$(SOCKET) cargo run
 
 run-api:
-	cd server-go && LARTHECA_ENGINE_SOCKET=$(SOCKET) LARTHECA_HTTP_ADDR=127.0.0.1:7700 go run ./cmd/lartheca
+	cd server-go && LARTHECA_ENGINE_SOCKET=$(SOCKET) LARTHECA_HTTP_ADDR=127.0.0.1:7700 \
+	  LARTHECA_CONFIG_DIR=$(CURDIR)/data/config LARTHECA_MIGRATIONS_DIR=$(CURDIR)/migrations \
+	  go run ./cmd/lartheca
 
 image:
 	docker build -t lartheca/server:dev .

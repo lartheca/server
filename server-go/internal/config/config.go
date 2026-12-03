@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -13,6 +14,8 @@ const (
 	DefaultStreamSocket = "/run/lartheca/stream.sock"
 	DefaultConfigDir    = "/config"
 	DefaultMediaDir     = "/media"
+	// Where the image installs migrations/ (see Dockerfile).
+	DefaultMigrationsDir = "/usr/share/lartheca/migrations"
 )
 
 // Config holds runtime settings. Secrets (API keys, signing keys) never live
@@ -23,6 +26,8 @@ type Config struct {
 	StreamSocket  string // engine HTTP socket, proxied under /stream/
 	ConfigDir     string
 	MediaDir      string
+	DatabasePath  string // SQLite file, always under ConfigDir
+	MigrationsDir string
 	ShutdownGrace time.Duration
 }
 
@@ -44,12 +49,15 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("LARTHECA_SHUTDOWN_GRACE: %w", err)
 	}
 
+	configDir := get("LARTHECA_CONFIG_DIR", DefaultConfigDir)
 	return Config{
 		HTTPAddr:      get("LARTHECA_HTTP_ADDR", DefaultHTTPAddr),
 		EngineSocket:  get("LARTHECA_ENGINE_SOCKET", DefaultEngineSocket),
 		StreamSocket:  get("LARTHECA_ENGINE_HTTP_SOCKET", DefaultStreamSocket),
-		ConfigDir:     get("LARTHECA_CONFIG_DIR", DefaultConfigDir),
+		ConfigDir:     configDir,
 		MediaDir:      get("LARTHECA_MEDIA_DIR", DefaultMediaDir),
+		DatabasePath:  filepath.Join(configDir, "lartheca.db"),
+		MigrationsDir: get("LARTHECA_MIGRATIONS_DIR", DefaultMigrationsDir),
 		ShutdownGrace: grace,
 	}, nil
 }

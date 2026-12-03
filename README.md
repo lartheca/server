@@ -52,7 +52,8 @@ make check        # fmt, lint, tests for both sides
 | `LARTHECA_HTTP_ADDR` | `:7700` | api |
 | `LARTHECA_ENGINE_SOCKET` | `/run/lartheca/engine.sock` | both (gRPC) |
 | `LARTHECA_ENGINE_HTTP_SOCKET` | `/run/lartheca/stream.sock` | both (media bytes, proxied under `/stream/`) |
-| `LARTHECA_CONFIG_DIR` | `/config` | api |
+| `LARTHECA_CONFIG_DIR` | `/config` | api (holds the SQLite database `lartheca.db`; must be local storage) |
+| `LARTHECA_MIGRATIONS_DIR` | `/usr/share/lartheca/migrations` | api (applied at startup) |
 | `LARTHECA_MEDIA_DIR` | `/media` | both (the engine refuses any file outside it) |
 | `LARTHECA_FFPROBE` | `ffprobe` | engine |
 | `LARTHECA_TRANSCODING` | `true` | engine |

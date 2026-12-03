@@ -37,3 +37,24 @@ func TestInvalidGrace(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+func TestDatabaseSettings(t *testing.T) {
+	c, err := fromLookup(lookupFrom(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DatabasePath != "/config/lartheca.db" || c.MigrationsDir != DefaultMigrationsDir {
+		t.Fatalf("defaults: db %q, migrations %q", c.DatabasePath, c.MigrationsDir)
+	}
+
+	c, err = fromLookup(lookupFrom(map[string]string{
+		"LARTHECA_CONFIG_DIR":     "/data",
+		"LARTHECA_MIGRATIONS_DIR": "/src/migrations",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DatabasePath != "/data/lartheca.db" || c.MigrationsDir != "/src/migrations" {
+		t.Fatalf("overrides: db %q, migrations %q", c.DatabasePath, c.MigrationsDir)
+	}
+}
