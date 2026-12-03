@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,8 +58,8 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 	if !slices.Contains(sql.Drivers(), driver) {
 		return nil, ErrNoDriver
 	}
-	if o.Dialect != SQLite {
-		return nil, fmt.Errorf("store: %s support is not built yet", o.Dialect)
+	if o.Dialect == Postgres {
+		return openPostgres(ctx, driver, o)
 	}
 	db, err := sql.Open(driver, o.DSN)
 	if err != nil {
@@ -78,6 +79,45 @@ func Open(ctx context.Context, o Options) (*Store, error) {
 		}
 	}
 	return &Store{db: db, dialect: SQLite}, nil
+}
+
+// postgresConnectTimeout bounds the first connection, so an unreachable
+// server stops startup quickly instead of hanging.
+const postgresConnectTimeout = 10 * time.Second
+
+func openPostgres(ctx context.Context, driver string, o Options) (*Store, error) {
+	db, err := sql.Open(driver, o.DSN)
+	if err != nil {
+		// pgx parses the DSN here: its message may quote it.
+		return nil, errors.New("store: invalid PostgreSQL connection string")
+	}
+	db.SetMaxOpenConns(max(o.MaxConns, 1))
+	db.SetMaxIdleConns(max(o.MaxConns, 1))
+	ctx, cancel := context.WithTimeout(ctx, postgresConnectTimeout)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: connect to PostgreSQL: %w", redactErr(err, o.DSN))
+	}
+	return &Store{db: db, dialect: Postgres}, nil
+}
+
+// redactErr keeps a driver error's message unless it repeats the
+// connection string or its password.
+func redactErr(err error, dsn string) error {
+	msg := err.Error()
+	secrets := []string{dsn}
+	if u, perr := url.Parse(dsn); perr == nil && u.User != nil {
+		if pw, ok := u.User.Password(); ok && pw != "" {
+			secrets = append(secrets, pw)
+		}
+	}
+	for _, s := range secrets {
+		if strings.Contains(msg, s) {
+			return errors.New("connection failed (details hidden: they contained credentials)")
+		}
+	}
+	return err
 }
 
 // FromDB wraps an existing handle (tests, tools).
