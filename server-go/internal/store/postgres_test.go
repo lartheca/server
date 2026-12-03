@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -81,5 +82,32 @@ func TestOpenPostgresUnreachableFailsFast(t *testing.T) {
 	}
 	if s := err.Error(); strings.Contains(s, "hunter2") || strings.Contains(s, "u:") {
 		t.Fatalf("error leaks the connection string: %q", s)
+	}
+}
+
+// Homelab setups often reuse one word for user, password and database. The
+// error must still say why the connection failed, with the password masked.
+func TestOpenPostgresErrorKeepsDetailsWhenPasswordIsCommon(t *testing.T) {
+	_, err := Open(context.Background(), Options{Dialect: Postgres, DSN: "postgres://lartheca:lartheca@127.0.0.1:1/lartheca?connect_timeout=2", MaxConns: 1})
+	if err == nil {
+		t.Fatal("Open succeeded on a closed port")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "details hidden") || !strings.Contains(msg, "127.0.0.1:1") {
+		t.Fatalf("error lost its details: %q", msg)
+	}
+	if strings.Contains(msg, "lartheca:lartheca") {
+		t.Fatalf("error leaks the password: %q", msg)
+	}
+}
+
+func TestRedactErrMasksPassword(t *testing.T) {
+	err := redactErr(errors.New("failed to connect to `user=s3cret database=x`: refused"), "postgres://s3cret:s3cret@h/x")
+	if got := err.Error(); strings.Contains(got, "s3cret") || !strings.Contains(got, "refused") {
+		t.Fatalf("redactErr = %q", got)
+	}
+	err = redactErr(errors.New("cannot parse postgres://u:pw@h/x"), "postgres://u:pw@h/x")
+	if strings.Contains(err.Error(), "pw") {
+		t.Fatalf("redactErr kept the DSN: %q", err)
 	}
 }

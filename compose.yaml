@@ -10,6 +10,10 @@ services:
     environment:
       # Set to "false" to let clients decode everything locally.
       LARTHECA_TRANSCODING: "true"
+      # Database: SQLite in /config by default, nothing to set. To keep the
+      # data in a PostgreSQL server you already run instead, uncomment:
+      # LARTHECA_DATABASE_URL: postgres://lartheca:CHANGE_ME@db:5432/lartheca
+      # LARTHECA_DATABASE_MAX_CONNS: "10"
     volumes:
       # Must be local storage: SQLite locking is unreliable over SMB/NFS (ADR-0006).
       - ./data/config:/config
