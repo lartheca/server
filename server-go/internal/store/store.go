@@ -6,7 +6,10 @@
 //   - write ? placeholders and pass every query through s.q;
 //   - pass booleans and times as parameters (times through timeArg, read
 //     back with dbTime), never as 1/0 or strftime/now() in the SQL;
-//   - compare nullable values with IS NOT DISTINCT FROM ?.
+//   - compare nullable values with IS NOT DISTINCT FROM ?;
+//   - look up usernames with lower(username) = lower(?): SQLite compares
+//     them without case (COLLATE NOCASE), PostgreSQL only through the
+//     users_username_lower index.
 //
 // Store tests run on every available database (forEachDB).
 package store
@@ -102,19 +105,17 @@ func openPostgres(ctx context.Context, driver string, o Options) (*Store, error)
 	return &Store{db: db, dialect: Postgres}, nil
 }
 
-// redactErr keeps a driver error's message unless it repeats the
-// connection string or its password.
+// redactErr keeps a driver error's details but masks the password wherever
+// it appears (it may equal the user or database name, which pgx quotes).
+// A message repeating the whole connection string is replaced.
 func redactErr(err error, dsn string) error {
 	msg := err.Error()
-	secrets := []string{dsn}
-	if u, perr := url.Parse(dsn); perr == nil && u.User != nil {
-		if pw, ok := u.User.Password(); ok && pw != "" {
-			secrets = append(secrets, pw)
-		}
+	if strings.Contains(msg, dsn) {
+		return errors.New("connection failed (details hidden: they contained the connection string)")
 	}
-	for _, s := range secrets {
-		if strings.Contains(msg, s) {
-			return errors.New("connection failed (details hidden: they contained credentials)")
+	if u, perr := url.Parse(dsn); perr == nil && u.User != nil {
+		if pw, ok := u.User.Password(); ok && pw != "" && strings.Contains(msg, pw) {
+			return errors.New(strings.ReplaceAll(msg, pw, "xxxxx"))
 		}
 	}
 	return err
