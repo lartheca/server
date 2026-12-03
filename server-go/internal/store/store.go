@@ -75,6 +75,9 @@ func (s *Store) Migrate(ctx context.Context, dir string) (applied []string, err 
 	if err != nil {
 		return nil, err
 	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("no migration found in %s", dir)
+	}
 	slices.Sort(files)
 
 	for _, f := range files {
