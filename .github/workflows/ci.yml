@@ -16,6 +16,20 @@ jobs:
   go:
     name: server-go
     runs-on: ubuntu-latest
+    services:
+      # Pinned: bump deliberately. Store tests and migrations run against it.
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      # Every store test also runs on PostgreSQL; a missing URL fails them.
+      LARTHECA_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      LARTHECA_TEST_REQUIRE_POSTGRES: "1"
     defaults:
       run:
         working-directory: server-go
@@ -52,13 +66,31 @@ jobs:
   contracts:
     name: contracts
     runs-on: ubuntu-latest
+    services:
+      # Pinned: bump deliberately. Store tests and migrations run against it.
+      postgres:
+        image: postgres:17.12-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
-      - name: Validate SQL migrations
+      - name: Validate SQLite migrations
         run: |
           for f in migrations/sqlite/*.sql; do
             echo "== $f"
             sqlite3 :memory: < "$f"
+          done
+      - name: Validate PostgreSQL migrations
+        env:
+          PGURL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+        run: |
+          for f in migrations/postgres/*.sql; do
+            echo "== $f"
+            psql "$PGURL" -v ON_ERROR_STOP=1 --single-transaction -q -f "$f"
           done
       - name: s6 crash-loop scripts
         run: sh tests/s6_finish_test.sh

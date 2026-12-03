@@ -16,6 +16,9 @@ const (
 	Postgres Dialect = "postgres"
 )
 
+// postgresDriver is the name pgx registers its database/sql driver under.
+const postgresDriver = "pgx"
+
 // driverName is the database/sql driver registered for each dialect
 // (driver.go).
 func (d Dialect) driverName() (string, error) {
@@ -23,7 +26,7 @@ func (d Dialect) driverName() (string, error) {
 	case SQLite:
 		return DriverName, nil
 	case Postgres:
-		return "pgx", nil
+		return postgresDriver, nil
 	}
 	return "", fmt.Errorf("store: unknown database dialect %q", d)
 }

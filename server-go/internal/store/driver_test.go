@@ -13,3 +13,9 @@ func TestSQLiteDriverIsRegistered(t *testing.T) {
 		t.Fatalf("no %q database/sql driver registered (see driver.go)", DriverName)
 	}
 }
+
+func TestPostgresDriverIsRegistered(t *testing.T) {
+	if !slices.Contains(sql.Drivers(), postgresDriver) {
+		t.Fatalf("no %q database/sql driver registered (see driver.go)", postgresDriver)
+	}
+}
