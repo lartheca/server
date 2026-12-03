@@ -4,7 +4,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -26,7 +25,7 @@ type Config struct {
 	StreamSocket  string // engine HTTP socket, proxied under /stream/
 	ConfigDir     string
 	MediaDir      string
-	DatabasePath  string // SQLite file, always under ConfigDir
+	Database      Database
 	MigrationsDir string
 	ShutdownGrace time.Duration
 }
@@ -50,13 +49,17 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	configDir := get("LARTHECA_CONFIG_DIR", DefaultConfigDir)
+	db, err := ParseDatabase(get("LARTHECA_DATABASE_URL", ""), get("LARTHECA_DATABASE_MAX_CONNS", ""), configDir)
+	if err != nil {
+		return Config{}, err
+	}
 	return Config{
 		HTTPAddr:      get("LARTHECA_HTTP_ADDR", DefaultHTTPAddr),
 		EngineSocket:  get("LARTHECA_ENGINE_SOCKET", DefaultEngineSocket),
 		StreamSocket:  get("LARTHECA_ENGINE_HTTP_SOCKET", DefaultStreamSocket),
 		ConfigDir:     configDir,
 		MediaDir:      get("LARTHECA_MEDIA_DIR", DefaultMediaDir),
-		DatabasePath:  filepath.Join(configDir, "lartheca.db"),
+		Database:      db,
 		MigrationsDir: get("LARTHECA_MIGRATIONS_DIR", DefaultMigrationsDir),
 		ShutdownGrace: grace,
 	}, nil

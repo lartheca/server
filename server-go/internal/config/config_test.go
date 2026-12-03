@@ -43,8 +43,8 @@ func TestDatabaseSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.DatabasePath != "/config/lartheca.db" || c.MigrationsDir != DefaultMigrationsDir {
-		t.Fatalf("defaults: db %q, migrations %q", c.DatabasePath, c.MigrationsDir)
+	if c.Database.Path != "/config/lartheca.db" || c.MigrationsDir != DefaultMigrationsDir {
+		t.Fatalf("defaults: db %q, migrations %q", c.Database.Path, c.MigrationsDir)
 	}
 
 	c, err = fromLookup(lookupFrom(map[string]string{
@@ -54,7 +54,7 @@ func TestDatabaseSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.DatabasePath != "/data/lartheca.db" || c.MigrationsDir != "/src/migrations" {
-		t.Fatalf("overrides: db %q, migrations %q", c.DatabasePath, c.MigrationsDir)
+	if c.Database.Path != "/data/lartheca.db" || c.MigrationsDir != "/src/migrations" {
+		t.Fatalf("overrides: db %q, migrations %q", c.Database.Path, c.MigrationsDir)
 	}
 }
