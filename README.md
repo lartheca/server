@@ -47,9 +47,11 @@ The engine connects to the internet through iroh only (see [network calls](https
 
 - **n0's public relays** carry the traffic when an app cannot reach the server directly (NAT, CGNAT). They forward end-to-end encrypted traffic they cannot read, and see which NodeIDs talk to each other, their IP addresses and the traffic volume.
 - **n0's DNS discovery** lets apps find the server by its NodeID. The server publishes its NodeID and the URL of its home relay, not its IP addresses; n0 sees the server's public IP address only as the source of the request.
-- **Port mapping**: iroh asks the gateway of its network (UPnP, NAT-PMP, PCP) to open the UDP port for direct connections. These requests stay on your local network. Under Docker's default bridge network they go to the Docker host, not to your router: for direct connections from outside the LAN, forward UDP 7700 on your router yourself (or run the container with `network_mode: host`). Otherwise, connections from outside the LAN go through the relays.
+- **Port mapping**: iroh asks the gateway of its network (UPnP, NAT-PMP, PCP) to open the UDP port for direct connections. These requests stay on your local network. Under Docker's default bridge network they go to the Docker host, not to your router.
 
-`LARTHECA_IROH_RELAYS=off` turns off the relays and discovery: apps then connect only directly, on the LAN or through the UDP port forwarded on your router. `LARTHECA_IROH_RELAYS=https://relay.example.org` uses your own relays instead, without n0 discovery.
+**Direct connections need host networking.** Under Docker's default bridge network (the `compose.yaml` default), the server knows only its container address (for example `172.17.0.2:7700`), which apps on your LAN cannot reach. Apps then connect through the relays, or directly when hole punching through the public address succeeds; n0's default setup has no LAN discovery. For direct connections on the LAN, run the container with `network_mode: host` (and remove the `ports:` mapping); for direct connections from outside the LAN, also forward UDP 7700 on your router.
+
+`LARTHECA_IROH_RELAYS=off` turns off the relays and discovery: apps then connect only directly, so it needs `network_mode: host` (under bridge networking no app can use the server's tickets). `LARTHECA_IROH_RELAYS=https://relay.example.org` uses your own relays instead, without n0 discovery.
 
 ## Develop without Docker
 
@@ -68,8 +70,8 @@ make check        # fmt, lint, tests for both sides
 | `LARTHECA_HTTP_ADDR` | `127.0.0.1:7700` | api (TCP; `GET /api/v1/health` only, for the health check) |
 | `LARTHECA_ENGINE_SOCKET` | `/run/lartheca/engine.sock` | both (gRPC) |
 | `LARTHECA_API_SOCKET` | `/run/lartheca/api.sock` | both (the API, forwarded by the engine's iroh gateway) |
-| `LARTHECA_IROH_PORT` | `7700` | engine (UDP port of the iroh endpoint) |
-| `LARTHECA_IROH_RELAYS` | empty | engine: empty or `n0` uses n0's public relays and DNS discovery; `off` turns both off (direct connections only); a comma-separated list of `https://` URLs uses those relays, without n0 discovery. Relay URLs with credentials, and any other value, stop the engine. |
+| `LARTHECA_IROH_PORT` | `7700` | engine (IPv4 UDP port of the iroh endpoint; IPv6 uses a port chosen at start) |
+| `LARTHECA_IROH_RELAYS` | empty | engine: empty or `n0` uses n0's public relays and DNS discovery; `off` turns both off (direct connections only, which needs `network_mode: host`); a comma-separated list of `https://` URLs uses those relays, without n0 discovery. Relay URLs with credentials, and any other value, stop the engine. |
 | `LARTHECA_CONFIG_DIR` | `/config` | both (the SQLite database `lartheca.db` and the iroh identity `iroh.key`; must be local storage) |
 | `LARTHECA_DATABASE_URL` | empty | api: empty keeps SQLite in `LARTHECA_CONFIG_DIR`; `sqlite:/absolute/path.db` puts the SQLite file elsewhere (local storage only, never SMB/NFS); `postgres://user:password@host:5432/database` uses PostgreSQL. Any other value stops the server. Never logged. |
 | `LARTHECA_DATABASE_MAX_CONNS` | `10` | api (PostgreSQL pool size; SQLite always uses one connection) |

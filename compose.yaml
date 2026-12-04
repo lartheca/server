@@ -5,17 +5,21 @@ services:
     image: lartheca/server:dev
     container_name: lartheca
     restart: unless-stopped
+    # iroh, the only entry point. On Docker's default bridge network the
+    # server only knows its container address, so apps connect through the
+    # relays (or a direct path found by hole punching); port mapping reaches
+    # the Docker host, not your router. For direct LAN connections, or for
+    # LARTHECA_IROH_RELAYS "off", use host networking instead: uncomment the
+    # next line and remove the `ports:` mapping below.
+    # network_mode: host
     ports:
-      # iroh, the only entry point. Clients connect directly on the LAN, and
-      # from outside when you forward UDP 7700 on your router (port mapping
-      # does not reach it from Docker's bridge network); through a relay
-      # otherwise.
       - "7700:7700/udp"
     environment:
       # Set to "false" to let clients decode everything locally.
       LARTHECA_TRANSCODING: "true"
       # Relays: n0's public relays and discovery by default. "off" allows
-      # direct connections only; or list your own relays:
+      # direct connections only (needs `network_mode: host`, see above); or
+      # list your own relays:
       # LARTHECA_IROH_RELAYS: "off"
       # LARTHECA_IROH_RELAYS: "https://relay.example.org"
       # Database: SQLite in /config by default, nothing to set. To keep the
