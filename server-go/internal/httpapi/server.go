@@ -17,7 +17,6 @@ var Version = "dev"
 
 type Server struct {
 	engine engine.Checker
-	stream http.Handler
 	log    *slog.Logger
 }
 
@@ -25,21 +24,21 @@ func New(e engine.Checker, log *slog.Logger) *Server {
 	return &Server{engine: e, log: log}
 }
 
-// WithStream mounts the media byte proxy under /stream/.
-func (s *Server) WithStream(h http.Handler) *Server {
-	s.stream = h
-	return s
-}
-
-// Handler returns the routed API.
-func (s *Server) Handler() http.Handler {
+// PublicHandler serves the local TCP port: the health check only, for the
+// container HEALTHCHECK. Never add another route here: it has no device
+// identity.
+func (s *Server) PublicHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.health)
-	if s.stream != nil {
-		mux.Handle("GET /stream/", s.stream)
-		mux.Handle("HEAD /stream/", s.stream)
-	}
 	return mux
+}
+
+// DeviceHandler serves the API socket, reached through the engine's iroh
+// gateway: every API route, each request carrying its device identity.
+func (s *Server) DeviceHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", s.health)
+	return RequireDevice(mux)
 }
 
 type healthResponse struct {
@@ -66,4 +65,18 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// problem is an RFC 9457 problem details body.
+type problem struct {
+	Type   string `json:"type"`
+	Title  string `json:"title"`
+	Status int    `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func writeProblem(w http.ResponseWriter, code int, title, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(problem{Type: "about:blank", Title: title, Status: code, Detail: detail})
 }

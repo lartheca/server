@@ -8,9 +8,9 @@ import (
 )
 
 const (
-	DefaultHTTPAddr     = ":7700"
+	DefaultHTTPAddr     = "127.0.0.1:7700" // local health check only
 	DefaultEngineSocket = "/run/lartheca/engine.sock"
-	DefaultStreamSocket = "/run/lartheca/stream.sock"
+	DefaultAPISocket    = "/run/lartheca/api.sock" // behind the engine's iroh gateway
 	DefaultConfigDir    = "/config"
 	DefaultMediaDir     = "/media"
 	// Where the image installs migrations/ (see Dockerfile).
@@ -22,7 +22,7 @@ const (
 type Config struct {
 	HTTPAddr      string
 	EngineSocket  string
-	StreamSocket  string // engine HTTP socket, proxied under /stream/
+	APISocket     string
 	ConfigDir     string
 	MediaDir      string
 	Database      Database
@@ -56,7 +56,7 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 	return Config{
 		HTTPAddr:      get("LARTHECA_HTTP_ADDR", DefaultHTTPAddr),
 		EngineSocket:  get("LARTHECA_ENGINE_SOCKET", DefaultEngineSocket),
-		StreamSocket:  get("LARTHECA_ENGINE_HTTP_SOCKET", DefaultStreamSocket),
+		APISocket:     get("LARTHECA_API_SOCKET", DefaultAPISocket),
 		ConfigDir:     configDir,
 		MediaDir:      get("LARTHECA_MEDIA_DIR", DefaultMediaDir),
 		Database:      db,
