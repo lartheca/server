@@ -125,8 +125,8 @@ enum PlaybackMode {
 
 message StartSessionResponse {
   string session_id = 1;
-  // Path the client should open, e.g. "/stream/{session_id}/file". server-go
-  // proxies /stream/ to the engine's HTTP socket.
+  // Path the client should open, e.g. "/stream/{session_id}/file". The engine
+  // serves /stream/ itself, over iroh.
   string playback_path = 2;
 }
 
