@@ -3,7 +3,7 @@
 # Lartheca server: one image, two processes (server-go + stream-rust),
 # supervised by s6-overlay. See ADR-0003 and ADR-0004 in lartheca/docs.
 
-ARG RUST_VERSION=1.89
+ARG RUST_VERSION=1.99.1
 ARG GO_VERSION=1.24
 ARG DEBIAN_RELEASE=bookworm
 ARG CARGO_CHEF_VERSION=0.1.78
