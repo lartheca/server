@@ -5,6 +5,14 @@
 // a valid :authority (e.g. "localhost"); grpc-go does this by default.
 // stream-rust never makes authorization decisions: every session it opens
 // carries a streaming token issued by server-go.
+//
+// iroh gateway: the engine is the server's only network entry point. It runs
+// an iroh endpoint (ALPN `lartheca/1`) and serves one HTTP/1.1 exchange per
+// bidirectional stream. `/stream/…` is served by the engine itself; every
+// other request is forwarded to server-go on its API Unix socket, with the
+// header `X-Lartheca-Device: <NodeID>` (the peer's iroh EndpointId, 64
+// lowercase hex characters) set by the engine. Any incoming header of that
+// name is removed first, so server-go may trust it on the API socket only.
 
 syntax = "proto3";
 
@@ -32,6 +40,14 @@ service EngineService {
 
   // Close a playback session and release its resources. NOT_FOUND if unknown.
   rpc StopSession(StopSessionRequest) returns (StopSessionResponse);
+
+  // Build a ticket: the engine's current iroh address (endpoint ID, relay URL
+  // and direct addresses) plus, except for TICKET_PURPOSE_SERVER, a token
+  // issued by server-go, encoded as a `lartheca…` string. The engine stores
+  // nothing; server-go decides what the token grants.
+  // Errors: INVALID_ARGUMENT (purpose unspecified; token missing, or not 16 to
+  // 128 characters of [A-Za-z0-9_-]; token given with TICKET_PURPOSE_SERVER).
+  rpc MakeTicket(MakeTicketRequest) returns (MakeTicketResponse);
 }
 
 message HealthRequest {}
@@ -119,3 +135,26 @@ message StopSessionRequest {
 }
 
 message StopSessionResponse {}
+
+message MakeTicketRequest {
+  // One-time token issued by server-go. Must be empty for TICKET_PURPOSE_SERVER.
+  string token = 1;
+  TicketPurpose purpose = 2;
+}
+
+message MakeTicketResponse {
+  string ticket = 1;
+}
+
+// What a ticket is for; tells the client which flow to start.
+enum TicketPurpose {
+  TICKET_PURPOSE_UNSPECIFIED = 0;
+  // The server's address only, no token.
+  TICKET_PURPOSE_SERVER = 1;
+  // First administrator setup.
+  TICKET_PURPOSE_BOOTSTRAP = 2;
+  // Pairing a new device to an existing account.
+  TICKET_PURPOSE_DEVICE = 3;
+  // Inviting a new user.
+  TICKET_PURPOSE_INVITE = 4;
+}
