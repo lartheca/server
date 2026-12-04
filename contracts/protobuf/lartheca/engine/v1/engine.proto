@@ -45,6 +45,9 @@ service EngineService {
   // and direct addresses) plus, except for TICKET_PURPOSE_SERVER, a token
   // issued by server-go, encoded as a `lartheca…` string. The engine stores
   // nothing; server-go decides what the token grants.
+  // Right after start the endpoint may not know its relay or public address
+  // yet, so a ticket can carry fewer addresses: callers that need a reachable
+  // ticket should retry after startup.
   // Errors: INVALID_ARGUMENT (purpose unspecified; token missing, or not 16 to
   // 128 characters of [A-Za-z0-9_-]; token given with TICKET_PURPOSE_SERVER).
   rpc MakeTicket(MakeTicketRequest) returns (MakeTicketResponse);
