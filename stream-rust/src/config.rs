@@ -85,6 +85,18 @@ impl RelaySetting {
         let mut urls = Vec::new();
         for (i, item) in s.split(',').enumerate() {
             let item = item.trim();
+            // Checked before iroh parses the URL: its parser logs the full URL,
+            // so credentials must never reach it.
+            let Some(rest) = item.strip_prefix("https://") else {
+                return Err(invalid(i + 1));
+            };
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            if authority.contains('@') {
+                return Err(ConfigError::new(
+                    RELAYS_VAR,
+                    format!("relay {} must not contain credentials", i + 1),
+                ));
+            }
             let url: iroh::RelayUrl = item.parse().map_err(|_| invalid(i + 1))?;
             if url.scheme() != "https" || url.host_str().is_none_or(str::is_empty) {
                 return Err(invalid(i + 1));
@@ -265,9 +277,31 @@ mod tests {
 
     #[test]
     fn error_does_not_echo_the_value() {
-        let secret = "https://user:hunter2@relay.example,garbage";
+        let secret = "https://user:hunter2@relay.example";
         let err = cfg_err(&[("LARTHECA_IROH_RELAYS", secret)]);
-        assert!(!err.to_string().contains("hunter2"), "{err}");
+        let msg = err.to_string();
+        assert!(msg.contains("LARTHECA_IROH_RELAYS"), "{msg}");
+        assert!(!msg.contains("hunter2") && !msg.contains("user:"), "{msg}");
+    }
+
+    #[test]
+    fn relays_reject_credentials() {
+        for bad in [
+            "https://user:pw@relay.example",
+            "https://user@relay.example",
+            "https://user:pw@relay.example/x",
+            "https://ok.example, https://user:pw@relay.example",
+        ] {
+            let err = RelaySetting::parse(bad).expect_err(bad);
+            let msg = err.to_string();
+            assert!(msg.contains("LARTHECA_IROH_RELAYS"), "{bad}: {msg}");
+            assert!(!msg.contains("pw") && !msg.contains("user"), "{bad}: {msg}");
+        }
+        // An '@' after the authority is part of the path, not credentials.
+        assert!(matches!(
+            RelaySetting::parse("https://relay.example/a@b"),
+            Ok(RelaySetting::Custom(_))
+        ));
     }
 
     #[test]
