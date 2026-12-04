@@ -1,27 +1,20 @@
 //! Lartheca media engine.
 //!
 //! Serves the internal `EngineService` gRPC contract on one Unix socket and
-//! media bytes over HTTP on a second one (proxied by server-go). It owns
-//! everything that touches media bytes and makes no authorization decisions
-//! of its own: it only checks the streaming tokens server-go issued
-//! (ADR-0002).
+//! media bytes over HTTP on a second one (proxied by server-go), and runs the
+//! server's iroh endpoint. It owns everything that touches media bytes and
+//! makes no authorization decisions of its own: it only checks the streaming
+//! tokens server-go issued (ADR-0002).
 
 mod config;
 mod http;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the iroh endpoint, next change")
-)]
 mod identity;
+mod iroh_endpoint;
 mod media_path;
 mod probe;
 mod range;
 mod service;
 mod sessions;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the iroh endpoint, next change")
-)]
 mod ticket;
 
 use std::io::Write;
@@ -59,6 +52,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let sessions = sessions::Sessions::new();
 
+    let key = identity::load_or_create(&cfg.config_dir.join(identity::KEY_FILE))?;
+    let endpoint = iroh_endpoint::bind(&cfg, key).await?;
+    info!(
+        node_id = %endpoint.id(),
+        udp_port = cfg.iroh_port,
+        mode = %iroh_endpoint::describe(&cfg),
+        "iroh endpoint ready"
+    );
+
     let grpc_listener = bind_unix(&cfg.socket_path).await?;
     let http_listener = bind_unix(&cfg.http_socket_path).await?;
     info!(
@@ -85,7 +87,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     notify_ready(cfg.ready_fd);
 
-    let svc = service::Engine::new(cfg.clone(), sessions);
+    let svc = service::Engine::new(cfg.clone(), sessions, endpoint.clone());
     let mut stop = stop_rx.clone();
     Server::builder()
         .add_service(pb::engine_service_server::EngineServiceServer::new(svc))
@@ -96,6 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     http_server.await??;
     reaper.abort();
+    endpoint.close().await;
     let _ = std::fs::remove_file(&cfg.socket_path);
     let _ = std::fs::remove_file(&cfg.http_socket_path);
     info!("engine stopped");
