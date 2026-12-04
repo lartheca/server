@@ -17,6 +17,19 @@ func TestDefaults(t *testing.T) {
 	if c.HTTPAddr != DefaultHTTPAddr || c.EngineSocket != DefaultEngineSocket || c.ShutdownGrace != 10*time.Second {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
+	if c.APISocket != "/run/lartheca/api.sock" || c.HTTPAddr != "127.0.0.1:7700" {
+		t.Fatalf("APISocket %q, HTTPAddr %q", c.APISocket, c.HTTPAddr)
+	}
+}
+
+func TestAPISocketOverride(t *testing.T) {
+	c, err := fromLookup(lookupFrom(map[string]string{"LARTHECA_API_SOCKET": "/tmp/api.sock"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.APISocket != "/tmp/api.sock" {
+		t.Fatalf("APISocket %q", c.APISocket)
+	}
 }
 
 func TestOverrides(t *testing.T) {

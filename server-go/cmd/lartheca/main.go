@@ -4,7 +4,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -39,30 +41,50 @@ func run(log *slog.Logger) error {
 	}
 	defer db.Close()
 
-	api := httpapi.New(engine.Prober{Socket: cfg.EngineSocket}, log).
-		WithStream(httpapi.NewStreamProxy(cfg.StreamSocket, log))
-	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           api.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
+	api := httpapi.New(engine.Prober{Socket: cfg.EngineSocket}, log)
+	// Clients reach the API through the engine's iroh gateway, on the Unix
+	// socket. The TCP port serves the local health check only.
+	apiLn, err := listenUnix(cfg.APISocket)
+	if err != nil {
+		return err
+	}
+	healthLn, err := net.Listen("tcp", cfg.HTTPAddr)
+	if err != nil {
+		_ = apiLn.Close() // also removes the socket file
+		return fmt.Errorf("listen on %s: %w", cfg.HTTPAddr, err)
+	}
+	servers := []*http.Server{
+		{Handler: api.PublicHandler(), ReadHeaderTimeout: 10 * time.Second},
+		{Handler: api.DeviceHandler(), ReadHeaderTimeout: 10 * time.Second},
+	}
+	listeners := []net.Listener{healthLn, apiLn}
+
+	errCh := make(chan error, len(servers))
+	log.Info("api listening", "addr", cfg.HTTPAddr, "socket", cfg.APISocket, "version", httpapi.Version)
+	for i, srv := range servers {
+		go func() { errCh <- srv.Serve(listeners[i]) }()
 	}
 
-	errCh := make(chan error, 1)
-	go func() {
-		log.Info("api listening", "addr", cfg.HTTPAddr, "version", httpapi.Version)
-		errCh <- srv.ListenAndServe()
-	}()
-
+	var serveErr error
 	select {
 	case err := <-errCh:
 		if !errors.Is(err, http.ErrServerClosed) {
-			return err
+			serveErr = err
 		}
 	case <-ctx.Done():
 		log.Info("shutdown requested")
 	}
 
-	return shutdown(srv, cfg.ShutdownGrace)
+	// Closing the Unix listener removes the socket file.
+	shutdownErrs := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() { shutdownErrs <- shutdown(srv, cfg.ShutdownGrace) }()
+	}
+	errs := []error{serveErr}
+	for range servers {
+		errs = append(errs, <-shutdownErrs)
+	}
+	return errors.Join(errs...)
 }
 
 // shutdown stops srv, giving requests in progress up to grace to finish, then
