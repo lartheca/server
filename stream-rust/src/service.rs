@@ -1,26 +1,34 @@
 use std::process::Stdio;
 
+use iroh::Endpoint;
+use iroh_tickets::Ticket;
 use tonic::{Request, Response, Status};
 
 use crate::config::Config;
 use crate::media_path::{self, PathError};
 use crate::pb::PlaybackMode;
 use crate::pb::{
-    HealthRequest, HealthResponse, ProbeRequest, ProbeResponse, StartSessionRequest,
-    StartSessionResponse, StopSessionRequest, StopSessionResponse,
-    engine_service_server::EngineService,
+    HealthRequest, HealthResponse, MakeTicketRequest, MakeTicketResponse, ProbeRequest,
+    ProbeResponse, StartSessionRequest, StartSessionResponse, StopSessionRequest,
+    StopSessionResponse, engine_service_server::EngineService,
 };
 use crate::probe::{self, ProbeError};
 use crate::sessions::{Mode, Sessions};
+use crate::ticket::{self, LarthecaTicket, TicketPurpose};
 
 pub struct Engine {
     cfg: Config,
     sessions: Sessions,
+    endpoint: Endpoint,
 }
 
 impl Engine {
-    pub fn new(cfg: Config, sessions: Sessions) -> Self {
-        Self { cfg, sessions }
+    pub fn new(cfg: Config, sessions: Sessions, endpoint: Endpoint) -> Self {
+        Self {
+            cfg,
+            sessions,
+            endpoint,
+        }
     }
 }
 
@@ -116,6 +124,42 @@ impl EngineService for Engine {
         tracing::info!(session = %id, "playback session closed");
         Ok(Response::new(StopSessionResponse {}))
     }
+
+    async fn make_ticket(
+        &self,
+        req: Request<MakeTicketRequest>,
+    ) -> Result<Response<MakeTicketResponse>, Status> {
+        let req = req.into_inner();
+        let purpose = match crate::pb::TicketPurpose::try_from(req.purpose) {
+            Ok(crate::pb::TicketPurpose::Server) => TicketPurpose::Server,
+            Ok(crate::pb::TicketPurpose::Bootstrap) => TicketPurpose::Bootstrap,
+            Ok(crate::pb::TicketPurpose::Device) => TicketPurpose::Device,
+            Ok(crate::pb::TicketPurpose::Invite) => TicketPurpose::Invite,
+            _ => return Err(Status::invalid_argument("purpose must be set")),
+        };
+        // Error messages never repeat the token.
+        let token = match (purpose, req.token.is_empty()) {
+            (TicketPurpose::Server, true) => None,
+            (TicketPurpose::Server, false) => {
+                return Err(Status::invalid_argument("a server ticket carries no token"));
+            }
+            (_, true) => return Err(Status::invalid_argument("token must be set")),
+            (_, false) => {
+                ticket::validate_token(&req.token)
+                    .map_err(|e| Status::invalid_argument(e.to_string()))?;
+                Some(req.token)
+            }
+        };
+        // The address as it is now: current relay and direct addresses.
+        let t = LarthecaTicket {
+            addr: self.endpoint.addr(),
+            token,
+            purpose,
+        };
+        Ok(Response::new(MakeTicketResponse {
+            ticket: t.encode_string(),
+        }))
+    }
 }
 
 fn path_status(e: PathError) -> Status {
@@ -139,12 +183,123 @@ fn probe_status(e: ProbeError) -> Status {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::time::Duration;
+
+    use iroh::endpoint::{PortmapperConfig, presets};
+    use iroh::{RelayMode, Watcher};
+    use iroh_tickets::Ticket;
     use tonic::Code;
 
-    fn engine(media_dir: PathBuf) -> Engine {
+    use crate::pb::TicketPurpose as PbTicketPurpose;
+    use crate::ticket::{LarthecaTicket, TicketPurpose};
+
+    /// An endpoint that never leaves loopback: no relays, no address lookup,
+    /// no port mapping.
+    async fn test_endpoint() -> Endpoint {
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .portmapper_config(PortmapperConfig::Disabled)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    async fn engine(media_dir: PathBuf) -> Engine {
         let mut cfg = Config::from_lookup(|_| None).unwrap();
         cfg.media_dir = media_dir;
-        Engine::new(cfg, Sessions::new())
+        Engine::new(cfg, Sessions::new(), test_endpoint().await)
+    }
+
+    fn ticket_req(token: &str, purpose: PbTicketPurpose) -> Request<MakeTicketRequest> {
+        Request::new(MakeTicketRequest {
+            token: token.into(),
+            purpose: purpose as i32,
+        })
+    }
+
+    #[tokio::test]
+    async fn make_ticket_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path().to_path_buf()).await;
+        // Ruling R1: let the endpoint report its direct addresses first.
+        let mut addrs = e.endpoint.watch_addr();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while addrs.get().addrs.is_empty() {
+                addrs.updated().await.unwrap();
+            }
+        })
+        .await
+        .expect("direct addresses within 5 s");
+
+        let token = "abcdefghijklmnopqrstuvwxyz012345";
+        let resp = e
+            .make_ticket(ticket_req(token, PbTicketPurpose::Device))
+            .await
+            .unwrap()
+            .into_inner();
+        let t = LarthecaTicket::decode_string(&resp.ticket).unwrap();
+        assert_eq!(t.addr.id, e.endpoint.id());
+        assert_eq!(t.token.as_deref(), Some(token));
+        assert_eq!(t.purpose, TicketPurpose::Device);
+        assert!(!t.addr.addrs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn make_ticket_server_purpose_has_no_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path().to_path_buf()).await;
+        let resp = e
+            .make_ticket(ticket_req("", PbTicketPurpose::Server))
+            .await
+            .unwrap()
+            .into_inner();
+        let t = LarthecaTicket::decode_string(&resp.ticket).unwrap();
+        assert_eq!(t.token, None);
+        assert_eq!(t.purpose, TicketPurpose::Server);
+        assert_eq!(t.addr.id, e.endpoint.id());
+
+        let err = e
+            .make_ticket(ticket_req(
+                "abcdefghijklmnopqrstuvwxyz012345",
+                PbTicketPurpose::Server,
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+    }
+
+    #[tokio::test]
+    async fn make_ticket_rejects_bad_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path().to_path_buf()).await;
+        let good = "abcdefghijklmnopqrstuvwxyz012345";
+        let bad_token = "short";
+        let cases = [
+            (good, PbTicketPurpose::Unspecified),
+            ("", PbTicketPurpose::Bootstrap),
+            (bad_token, PbTicketPurpose::Device),
+            (bad_token, PbTicketPurpose::Invite),
+        ];
+        for (token, purpose) in cases {
+            let err = e.make_ticket(ticket_req(token, purpose)).await.unwrap_err();
+            assert_eq!(err.code(), Code::InvalidArgument, "{token:?} {purpose:?}");
+            if !token.is_empty() {
+                assert!(!err.message().contains(token), "{}", err.message());
+            }
+        }
+        // An unknown enum value is rejected like UNSPECIFIED.
+        let err = e
+            .make_ticket(Request::new(MakeTicketRequest {
+                token: good.into(),
+                purpose: 99,
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+        assert!(!err.message().contains(good), "{}", err.message());
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -163,7 +318,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("film.mkv");
         std::fs::write(&file, b"data").unwrap();
-        let e = engine(dir.path().to_path_buf());
+        let e = engine(dir.path().to_path_buf()).await;
 
         let resp = e
             .start_session(start(
@@ -202,7 +357,7 @@ mod tests {
         let file = dir.path().join("film.mkv");
         std::fs::write(&file, b"data").unwrap();
         let f = file.display().to_string();
-        let e = engine(dir.path().to_path_buf());
+        let e = engine(dir.path().to_path_buf()).await;
 
         let cases = [
             (
@@ -230,7 +385,7 @@ mod tests {
         let mut cfg = Config::from_lookup(|_| None).unwrap();
         cfg.media_dir = dir.path().to_path_buf();
         cfg.transcoding_enabled = false;
-        let off = Engine::new(cfg, Sessions::new());
+        let off = Engine::new(cfg, Sessions::new(), test_endpoint().await);
         assert_eq!(
             off.start_session(start(f, PlaybackMode::HlsTranscode, TOKEN))
                 .await
@@ -243,7 +398,7 @@ mod tests {
     #[tokio::test]
     async fn probe_maps_path_errors_to_grpc_codes() {
         let dir = tempfile::tempdir().unwrap();
-        let e = engine(dir.path().to_path_buf());
+        let e = engine(dir.path().to_path_buf()).await;
         let cases = [
             ("relative.mkv".to_string(), Code::InvalidArgument),
             ("/etc/passwd".to_string(), Code::PermissionDenied),

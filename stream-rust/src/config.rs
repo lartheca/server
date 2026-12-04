@@ -30,26 +30,14 @@ pub struct Config {
     /// `/stream/…` are forwarded.
     #[cfg_attr(
         not(test),
-        expect(dead_code, reason = "used by the iroh endpoint, next change")
+        expect(dead_code, reason = "used by the iroh gateway, a later change")
     )]
     pub api_socket_path: PathBuf,
     /// Persistent configuration folder; holds the iroh secret key.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the iroh endpoint, next change")
-    )]
     pub config_dir: PathBuf,
     /// UDP port of the iroh endpoint.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the iroh endpoint, next change")
-    )]
     pub iroh_port: u16,
     /// Relay servers used by the iroh endpoint.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the iroh endpoint, next change")
-    )]
     pub relays: RelaySetting,
 }
 
