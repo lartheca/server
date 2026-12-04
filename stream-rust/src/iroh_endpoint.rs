@@ -54,6 +54,24 @@ pub fn describe(cfg: &Config) -> String {
     }
 }
 
+/// An endpoint that never leaves loopback: no relays, no address lookup, no
+/// port mapping, bound to `127.0.0.1:0`, accepting `alpns`.
+#[cfg(test)]
+pub async fn test_endpoint(alpns: &[&[u8]]) -> Endpoint {
+    use iroh::endpoint::PortmapperConfig;
+
+    Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .portmapper_config(PortmapperConfig::Disabled)
+        .clear_ip_transports()
+        .alpns(alpns.iter().map(|a| a.to_vec()).collect())
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

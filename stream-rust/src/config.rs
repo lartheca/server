@@ -28,10 +28,6 @@ pub struct Config {
     pub ffprobe: PathBuf,
     /// Unix socket of server-go's API, where iroh requests other than
     /// `/stream/…` are forwarded.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by the iroh gateway, a later change")
-    )]
     pub api_socket_path: PathBuf,
     /// Persistent configuration folder; holds the iroh secret key.
     pub config_dir: PathBuf,

@@ -1,7 +1,8 @@
 //! Media byte server.
 //!
 //! Listens on a Unix socket; server-go reverse-proxies `/stream/` to it, so
-//! the container still exposes a single port. Every request carries the
+//! the container still exposes a single port. The iroh gateway serves the same
+//! [`router`] to iroh clients. Every request carries the
 //! session's streaming token, as `?token=` (what video players can send) or
 //! `Authorization: Bearer`.
 //!

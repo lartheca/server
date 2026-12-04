@@ -185,32 +185,18 @@ mod tests {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use iroh::endpoint::{PortmapperConfig, presets};
-    use iroh::{RelayMode, Watcher};
+    use iroh::Watcher;
     use iroh_tickets::Ticket;
     use tonic::Code;
 
+    use crate::iroh_endpoint::test_endpoint;
     use crate::pb::TicketPurpose as PbTicketPurpose;
     use crate::ticket::{LarthecaTicket, TicketPurpose};
-
-    /// An endpoint that never leaves loopback: no relays, no address lookup,
-    /// no port mapping.
-    async fn test_endpoint() -> Endpoint {
-        Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .portmapper_config(PortmapperConfig::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .bind()
-            .await
-            .unwrap()
-    }
 
     async fn engine(media_dir: PathBuf) -> Engine {
         let mut cfg = Config::from_lookup(|_| None).unwrap();
         cfg.media_dir = media_dir;
-        Engine::new(cfg, Sessions::new(), test_endpoint().await)
+        Engine::new(cfg, Sessions::new(), test_endpoint(&[]).await)
     }
 
     fn ticket_req(token: &str, purpose: PbTicketPurpose) -> Request<MakeTicketRequest> {
@@ -385,7 +371,7 @@ mod tests {
         let mut cfg = Config::from_lookup(|_| None).unwrap();
         cfg.media_dir = dir.path().to_path_buf();
         cfg.transcoding_enabled = false;
-        let off = Engine::new(cfg, Sessions::new(), test_endpoint().await);
+        let off = Engine::new(cfg, Sessions::new(), test_endpoint(&[]).await);
         assert_eq!(
             off.start_session(start(f, PlaybackMode::HlsTranscode, TOKEN))
                 .await
