@@ -1,11 +1,11 @@
 //! Lartheca media engine.
 //!
-//! Serves the internal `EngineService` gRPC contract on one Unix socket and
-//! media bytes over HTTP on a second one (proxied by server-go), and runs the
-//! server's iroh endpoint: the gateway serves media there and forwards the
-//! API to server-go. It owns everything that touches media bytes and
-//! makes no authorization decisions of its own: it only checks the streaming
-//! tokens server-go issued (ADR-0002).
+//! Serves the internal `EngineService` gRPC contract on a Unix socket and
+//! runs the server's iroh endpoint, its only network entry point: the gateway
+//! serves media bytes there and forwards the API to server-go. It owns
+//! everything that touches media bytes and makes no authorization decisions
+//! of its own: it only checks the streaming tokens server-go issued
+//! (ADR-0002).
 
 mod config;
 mod gateway;
@@ -64,12 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let grpc_listener = bind_unix(&cfg.socket_path).await?;
-    let http_listener = bind_unix(&cfg.http_socket_path).await?;
-    info!(
-        grpc = %cfg.socket_path.display(),
-        http = %cfg.http_socket_path.display(),
-        "engine listening"
-    );
+    info!(grpc = %cfg.socket_path.display(), "engine listening");
 
     // One shutdown signal fanned out to every task.
     let (stop_tx, stop_rx) = watch::channel(false);
@@ -80,13 +75,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let reaper = tokio::spawn(reap_idle(sessions.clone(), stop_rx.clone()));
-
-    let http_server = tokio::spawn(http::serve(
-        http_listener,
-        http::router(sessions.clone(), cfg.media_dir.clone()),
-        stop_rx.clone(),
-        HTTP_DRAIN,
-    ));
 
     let gateway = tokio::spawn(gateway::serve(
         endpoint.clone(),
@@ -110,14 +98,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // However the gRPC server ended, stop and drain everything else and close
     // the endpoint before reporting the first error.
     let _ = stop_tx.send(true);
-    let http_result = http_server.await;
     let gateway_result = gateway.await;
     reaper.abort();
     endpoint.close().await;
     let _ = std::fs::remove_file(&cfg.socket_path);
-    let _ = std::fs::remove_file(&cfg.http_socket_path);
     grpc?;
-    http_result??;
     gateway_result??;
     info!("engine stopped");
     Ok(())

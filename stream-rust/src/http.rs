@@ -1,17 +1,14 @@
 //! Media byte server.
 //!
-//! Listens on a Unix socket; server-go reverse-proxies `/stream/` to it, so
-//! the container still exposes a single port. The iroh gateway serves the same
-//! [`router`] to iroh clients. Every request carries the
-//! session's streaming token, as `?token=` (what video players can send) or
-//! `Authorization: Bearer`.
+//! The iroh gateway serves this [`router`] to iroh clients. Every request
+//! carries the session's streaming token, as `?token=` (what video players
+//! can send) or `Authorization: Bearer`.
 //!
 //! Routes:
 //!   GET|HEAD /stream/{session}/file   Direct Play, with HTTP Range support
 
 use std::io::SeekFrom;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -21,8 +18,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio::net::UnixListener;
-use tokio::sync::watch;
 use tokio_util::io::ReaderStream;
 
 use crate::media_path::{self, PathError};
@@ -33,32 +28,6 @@ use crate::sessions::{Mode, Sessions};
 struct Media {
     sessions: Sessions,
     root: PathBuf,
-}
-
-/// Serves `app` until `stop` turns true, then gives open responses `grace`
-/// to finish. A paused player never reads its response to the end, so waiting
-/// for it without a limit would block the shutdown.
-pub async fn serve(
-    listener: UnixListener,
-    app: Router,
-    stop: watch::Receiver<bool>,
-    grace: Duration,
-) -> std::io::Result<()> {
-    let mut graceful = stop.clone();
-    let mut deadline = stop;
-    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
-        let _ = graceful.wait_for(|s| *s).await;
-    });
-    tokio::select! {
-        result = server => result,
-        _ = async move {
-            let _ = deadline.wait_for(|s| *s).await;
-            tokio::time::sleep(grace).await;
-        } => {
-            tracing::info!("closing streams still open");
-            Ok(())
-        }
-    }
 }
 
 pub fn router(sessions: Sessions, media_root: PathBuf) -> Router {
@@ -324,42 +293,6 @@ mod tests {
         let (st, _, body) = call(&s, req).await;
         assert_eq!(st, StatusCode::GONE);
         assert!(body.is_empty());
-    }
-
-    #[tokio::test]
-    async fn stalled_stream_does_not_block_shutdown() {
-        use tokio::io::AsyncWriteExt;
-
-        let (d, s, _) = setup().await;
-        let root = d.path().canonicalize().unwrap();
-        // Larger than any socket buffer: the response cannot finish unread.
-        let big = root.join("big.mkv");
-        std::fs::write(&big, vec![0u8; 16 << 20]).unwrap();
-        let id = s.open("secret".into(), big, Mode::DirectPlay).await;
-
-        let socket = root.join("s.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let (stop_tx, stop_rx) = watch::channel(false);
-        let server = tokio::spawn(serve(
-            listener,
-            router(s, root),
-            stop_rx,
-            Duration::from_millis(100),
-        ));
-
-        // A paused player: reads the first bytes, then nothing.
-        let mut client = tokio::net::UnixStream::connect(&socket).await.unwrap();
-        let req = format!("GET /stream/{id}/file?token=secret HTTP/1.1\r\nhost: x\r\n\r\n");
-        client.write_all(req.as_bytes()).await.unwrap();
-        let mut first = [0u8; 16];
-        client.read_exact(&mut first).await.unwrap();
-
-        stop_tx.send(true).unwrap();
-        tokio::time::timeout(Duration::from_secs(2), server)
-            .await
-            .expect("server still running 2 s after the stop request")
-            .unwrap()
-            .unwrap();
     }
 
     #[tokio::test]

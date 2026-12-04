@@ -2,7 +2,6 @@ use std::fmt;
 use std::path::PathBuf;
 
 pub const DEFAULT_SOCKET: &str = "/run/lartheca/engine.sock";
-pub const DEFAULT_HTTP_SOCKET: &str = "/run/lartheca/stream.sock";
 pub const DEFAULT_API_SOCKET: &str = "/run/lartheca/api.sock";
 pub const DEFAULT_CONFIG_DIR: &str = "/config";
 pub const DEFAULT_MEDIA_DIR: &str = "/media";
@@ -16,8 +15,6 @@ const IROH_PORT_VAR: &str = "LARTHECA_IROH_PORT";
 pub struct Config {
     /// Unix socket shared with server-go.
     pub socket_path: PathBuf,
-    /// Unix socket for media bytes, reverse-proxied by server-go under /stream/.
-    pub http_socket_path: PathBuf,
     /// Administrator switch: when false, clients must decode locally.
     pub transcoding_enabled: bool,
     /// File descriptor s6 gives us to signal readiness.
@@ -145,7 +142,6 @@ impl Config {
         };
         Ok(Self {
             socket_path: path("LARTHECA_ENGINE_SOCKET", DEFAULT_SOCKET),
-            http_socket_path: path("LARTHECA_ENGINE_HTTP_SOCKET", DEFAULT_HTTP_SOCKET),
             transcoding_enabled: get("LARTHECA_TRANSCODING")
                 .map(|v| {
                     !matches!(
@@ -190,7 +186,6 @@ mod tests {
     fn defaults() {
         let c = cfg(&[]);
         assert_eq!(c.socket_path, PathBuf::from(DEFAULT_SOCKET));
-        assert_eq!(c.http_socket_path, PathBuf::from(DEFAULT_HTTP_SOCKET));
         assert!(c.transcoding_enabled);
         assert_eq!(c.ready_fd, None);
         assert_eq!(c.media_dir, PathBuf::from(DEFAULT_MEDIA_DIR));
