@@ -3,7 +3,7 @@
 # Lartheca server: one image, two processes (server-go + stream-rust),
 # supervised by s6-overlay. See ADR-0003 and ADR-0004 in lartheca/docs.
 
-ARG RUST_VERSION=1.89
+ARG RUST_VERSION=1.99.1
 ARG GO_VERSION=1.24
 ARG DEBIAN_RELEASE=bookworm
 ARG CARGO_CHEF_VERSION=0.1.78
@@ -80,9 +80,10 @@ COPY migrations/ /usr/share/lartheca/migrations/
 COPY docker/s6-rc.d/ /etc/s6-overlay/s6-rc.d/
 RUN chmod +x /etc/s6-overlay/s6-rc.d/*/run /etc/s6-overlay/s6-rc.d/*/finish
 
-ENV LARTHECA_HTTP_ADDR=":7700" \
+ENV LARTHECA_HTTP_ADDR="127.0.0.1:7700" \
     LARTHECA_ENGINE_SOCKET="/run/lartheca/engine.sock" \
-    LARTHECA_ENGINE_HTTP_SOCKET="/run/lartheca/stream.sock" \
+    LARTHECA_API_SOCKET="/run/lartheca/api.sock" \
+    LARTHECA_IROH_PORT="7700" \
     LARTHECA_CONFIG_DIR="/config" \
     LARTHECA_MEDIA_DIR="/media" \
     LARTHECA_TRANSCODING="true" \
@@ -93,7 +94,8 @@ ENV LARTHECA_HTTP_ADDR=":7700" \
     S6_KEEP_ENV=1
 
 VOLUME ["/config"]
-EXPOSE 7700
+# iroh (QUIC). TCP 7700 is the health check, on 127.0.0.1 inside the container.
+EXPOSE 7700/udp
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -fsS http://127.0.0.1:7700/api/v1/health || exit 1

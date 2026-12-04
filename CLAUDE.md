@@ -9,6 +9,7 @@ The Lartheca server: one Docker image running two processes.
 - `server-go/` — Go business core. Owns accounts, permissions, libraries, integrations, the public REST API and **all** persistent data.
 - `stream-rust/` — Rust media engine. Owns everything that touches media bytes (probe, Direct Play, HLS, FFmpeg). Makes **no** authorization decisions.
 - They talk over gRPC on a Unix socket, defined in `contracts/protobuf/`.
+- Clients reach the server only over iroh (ALPN `lartheca/1`). The engine's gateway serves `/stream/` and forwards everything else to server-go's API on the Unix socket `LARTHECA_API_SOCKET`, with the peer's NodeID in `X-Lartheca-Device`.
 
 The design and its reasons are in [lartheca/docs](https://github.com/lartheca/docs): read `architecture.md` and the ADRs before any structural change. An ADR is the rule, not a suggestion.
 
@@ -33,6 +34,7 @@ Then add a line under `## [Unreleased]` in `CHANGELOG.md` if the change affects 
 | `server-go/internal/store` | One set of queries for SQLite and PostgreSQL (ADR-0013): write `?` placeholders and pass queries through `s.q`; pass booleans and times as parameters (`timeArg`, read back with `dbTime`), never `1`/`0`, `strftime` or `now()` in a query; compare nullable values with `IS NOT DISTINCT FROM ?`; look up usernames with `lower(username) = lower(?)` (case-insensitive on both; a plain `=` is case-sensitive on PostgreSQL). Store tests use `forEachDB` so they run on both; set `LARTHECA_TEST_POSTGRES_URL` to run the PostgreSQL half locally. |
 | Permissions | Every query that lists or returns media must filter by the user's `library_grants`. Restricted (adult) libraries must be excluded at query level, never only hidden in the UI. Add a test for any new access path. |
 | Secrets | API keys and tokens live only in the encrypted `secrets` table. Never log them, return them from the API, send them to clients or to `stream-rust`. |
+| Device identity | `X-Lartheca-Device` is trusted only on the API socket, where the engine sets it from the authenticated iroh NodeID. Never read it anywhere else. Never add a route to `PublicHandler` (the local TCP port) other than the health check. |
 | Network calls | No telemetry, ever. Any new outbound call must be to a provider the user configured with their own key, and must be listed in the docs (ADR-0010). |
 | `stream-rust` | Validate the streaming token on every session. Only open paths under the media directory; reject `..` and symlinks escaping it. |
 | `docker/s6-rc.d/` and `Dockerfile` | Service order (engine → api), readiness via fd 3 and the crash-loop `finish` scripts are deliberate (ADR-0003). Don't remove them. Keep pinned versions pinned. |

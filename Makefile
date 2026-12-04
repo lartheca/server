@@ -19,12 +19,15 @@ fmt:
 
 ## run-engine / run-api: local development without Docker (two terminals)
 SOCKET ?= /tmp/lartheca-engine.sock
+API_SOCKET ?= /tmp/lartheca-api.sock
 
 run-engine:
-	cd stream-rust && LARTHECA_ENGINE_SOCKET=$(SOCKET) cargo run
+	cd stream-rust && LARTHECA_ENGINE_SOCKET=$(SOCKET) LARTHECA_API_SOCKET=$(API_SOCKET) \
+	  LARTHECA_CONFIG_DIR=$(CURDIR)/data/config cargo run
 
 run-api:
-	cd server-go && LARTHECA_ENGINE_SOCKET=$(SOCKET) LARTHECA_HTTP_ADDR=127.0.0.1:7700 \
+	cd server-go && LARTHECA_ENGINE_SOCKET=$(SOCKET) LARTHECA_API_SOCKET=$(API_SOCKET) \
+	  LARTHECA_HTTP_ADDR=127.0.0.1:7700 \
 	  LARTHECA_CONFIG_DIR=$(CURDIR)/data/config LARTHECA_MIGRATIONS_DIR=$(CURDIR)/migrations \
 	  go run ./cmd/lartheca
 
