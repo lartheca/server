@@ -8,11 +8,21 @@
 
 mod config;
 mod http;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the iroh endpoint, next change")
+)]
+mod identity;
 mod media_path;
 mod probe;
 mod range;
 mod service;
 mod sessions;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the iroh endpoint, next change")
+)]
+mod ticket;
 
 use std::io::Write;
 use std::path::Path;
@@ -22,7 +32,7 @@ use tokio::net::UnixListener;
 use tokio::sync::watch;
 use tokio_stream::wrappers::UnixListenerStream;
 use tonic::transport::Server;
-use tracing::info;
+use tracing::{error, info};
 
 pub mod pb {
     tonic::include_proto!("lartheca.engine.v1");
@@ -40,7 +50,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
 
-    let cfg = config::Config::from_env();
+    let cfg = match config::Config::from_env() {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            error!("{e}");
+            std::process::exit(2);
+        }
+    };
     let sessions = sessions::Sessions::new();
 
     let grpc_listener = bind_unix(&cfg.socket_path).await?;

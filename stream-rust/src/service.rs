@@ -142,7 +142,7 @@ mod tests {
     use tonic::Code;
 
     fn engine(media_dir: PathBuf) -> Engine {
-        let mut cfg = Config::from_lookup(|_| None);
+        let mut cfg = Config::from_lookup(|_| None).unwrap();
         cfg.media_dir = media_dir;
         Engine::new(cfg, Sessions::new())
     }
@@ -227,7 +227,7 @@ mod tests {
         }
         assert_eq!(e.sessions.len().await, 0, "no session leaked");
 
-        let mut cfg = Config::from_lookup(|_| None);
+        let mut cfg = Config::from_lookup(|_| None).unwrap();
         cfg.media_dir = dir.path().to_path_buf();
         cfg.transcoding_enabled = false;
         let off = Engine::new(cfg, Sessions::new());
