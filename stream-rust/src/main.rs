@@ -2,11 +2,13 @@
 //!
 //! Serves the internal `EngineService` gRPC contract on one Unix socket and
 //! media bytes over HTTP on a second one (proxied by server-go), and runs the
-//! server's iroh endpoint. It owns everything that touches media bytes and
+//! server's iroh endpoint: the gateway serves media there and forwards the
+//! API to server-go. It owns everything that touches media bytes and
 //! makes no authorization decisions of its own: it only checks the streaming
 //! tokens server-go issued (ADR-0002).
 
 mod config;
+mod gateway;
 mod http;
 mod identity;
 mod iroh_endpoint;
@@ -71,9 +73,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // One shutdown signal fanned out to every task.
     let (stop_tx, stop_rx) = watch::channel(false);
+    let signal_tx = stop_tx.clone();
     tokio::spawn(async move {
         shutdown_signal().await;
-        let _ = stop_tx.send(true);
+        let _ = signal_tx.send(true);
     });
 
     let reaper = tokio::spawn(reap_idle(sessions.clone(), stop_rx.clone()));
@@ -85,22 +88,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         HTTP_DRAIN,
     ));
 
+    let gateway = tokio::spawn(gateway::serve(
+        endpoint.clone(),
+        http::router(sessions.clone(), cfg.media_dir.clone()),
+        cfg.api_socket_path.clone(),
+        stop_rx.clone(),
+        HTTP_DRAIN,
+    ));
+
     notify_ready(cfg.ready_fd);
 
     let svc = service::Engine::new(cfg.clone(), sessions, endpoint.clone());
     let mut stop = stop_rx.clone();
-    Server::builder()
+    let grpc = Server::builder()
         .add_service(pb::engine_service_server::EngineServiceServer::new(svc))
         .serve_with_incoming_shutdown(UnixListenerStream::new(grpc_listener), async move {
             let _ = stop.wait_for(|s| *s).await;
         })
-        .await?;
+        .await;
 
-    http_server.await??;
+    // However the gRPC server ended, stop and drain everything else and close
+    // the endpoint before reporting the first error.
+    let _ = stop_tx.send(true);
+    let http_result = http_server.await;
+    let gateway_result = gateway.await;
     reaper.abort();
     endpoint.close().await;
     let _ = std::fs::remove_file(&cfg.socket_path);
     let _ = std::fs::remove_file(&cfg.http_socket_path);
+    grpc?;
+    http_result??;
+    gateway_result??;
     info!("engine stopped");
     Ok(())
 }
