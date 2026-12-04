@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::header::{CONTENT_TYPE, HeaderValue};
+use axum::http::header::{CONTENT_TYPE, HOST, HeaderValue};
 use axum::http::{Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
 use hyper::service::{Service as _, service_fn};
@@ -31,6 +31,9 @@ use tracing::{debug, info, warn};
 /// Header carrying the authenticated iroh NodeID of the peer to server-go.
 /// Set only by the gateway: any copy a client sends is removed.
 pub const DEVICE_HEADER: &str = "x-lartheca-device";
+
+/// Host header sent with every request forwarded to the API socket.
+const API_HOST: &str = "lartheca";
 
 /// Body of the answer when server-go's API cannot be reached.
 const API_UNAVAILABLE: &str = r#"{"type":"about:blank","title":"API unavailable","status":502}"#;
@@ -183,6 +186,10 @@ impl Gateway {
             .map_or("/", |p| p.as_str())
             .parse::<Uri>()?;
         *req.uri_mut() = path;
+        // hyper's client adds no Host, and Go rejects HTTP/1.1 without one.
+        // A fixed value: whatever the client sent means nothing here.
+        req.headers_mut()
+            .insert(HOST, HeaderValue::from_static(API_HOST));
         let socket = UnixStream::connect(&self.api_socket).await?;
         let (mut sender, conn) =
             hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
@@ -238,6 +245,7 @@ mod tests {
         path: String,
         query: Option<String>,
         devices: Vec<String>,
+        hosts: Vec<String>,
         body_len: usize,
     }
 
@@ -254,7 +262,8 @@ mod tests {
             method: parts.method.to_string(),
             path: parts.uri.path().to_string(),
             query: parts.uri.query().map(str::to_string),
-            devices: devices(&parts.headers),
+            devices: values(&parts.headers, DEVICE_HEADER),
+            hosts: values(&parts.headers, HOST.as_str()),
             body_len: body.len(),
         };
         api.seen.lock().unwrap().push(seen.clone());
@@ -262,9 +271,9 @@ mod tests {
         serde_json::to_vec(&seen).unwrap()
     }
 
-    fn devices(headers: &HeaderMap) -> Vec<String> {
+    fn values(headers: &HeaderMap, name: &str) -> Vec<String> {
         headers
-            .get_all(DEVICE_HEADER)
+            .get_all(name)
             .iter()
             .map(|v| v.to_str().unwrap().to_string())
             .collect()
@@ -367,12 +376,24 @@ mod tests {
         body: &[u8],
         stop_after: Option<usize>,
     ) -> anyhow::Result<Response> {
+        let mut head = format!("{method} {path} HTTP/1.1\r\nHost: lartheca\r\n");
+        for (k, v) in headers {
+            head += &format!("{k}: {v}\r\n");
+        }
+        request_raw(conn, head, body, stop_after).await
+    }
+
+    /// Like [`request`], with the request line and headers given verbatim
+    /// (without the blank line ending them).
+    async fn request_raw(
+        conn: &Connection,
+        head: String,
+        body: &[u8],
+        stop_after: Option<usize>,
+    ) -> anyhow::Result<Response> {
         let exchange = async {
             let (mut send, mut recv) = conn.open_bi().await.context("open stream")?;
-            let mut req = format!("{method} {path} HTTP/1.1\r\nHost: lartheca\r\n");
-            for (k, v) in headers {
-                req += &format!("{k}: {v}\r\n");
-            }
+            let mut req = head;
             if !body.is_empty() {
                 req += &format!("Content-Length: {}\r\n", body.len());
             }
@@ -462,10 +483,42 @@ mod tests {
             path: "/api/v1/echo".into(),
             query: Some("x=1".into()),
             devices: vec![id],
+            hosts: vec!["lartheca".into()],
             body_len: 0,
         };
         assert_eq!(seen, want);
         assert_eq!(api.seen.lock().unwrap().as_slice(), &[want]);
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn forwards_with_fixed_host() {
+        let h = Harness::start(Sessions::new()).await;
+        let api = fake_api(&h.api_socket);
+        let conn = h.connect().await;
+
+        let other = request_raw(
+            &conn,
+            "GET /api/v1/echo HTTP/1.1\r\nHost: evil.example\r\n".into(),
+            b"",
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(other.status, 200);
+        let none = request_raw(&conn, "GET /api/v1/echo HTTP/1.1\r\n".into(), b"", None)
+            .await
+            .unwrap();
+        assert_eq!(none.status, 200);
+
+        let hosts: Vec<_> = api
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|s| s.hosts.clone())
+            .collect();
+        assert_eq!(hosts, vec![vec!["lartheca".to_string()]; 2]);
         h.shutdown().await;
     }
 

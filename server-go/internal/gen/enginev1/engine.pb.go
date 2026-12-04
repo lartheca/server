@@ -717,8 +717,8 @@ func (x *StartSessionRequest) GetSubtitleStreamIndex() int32 {
 type StartSessionResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Path the client should open, e.g. "/stream/{session_id}/file". server-go
-	// proxies /stream/ to the engine's HTTP socket.
+	// Path the client should open, e.g. "/stream/{session_id}/file". The engine
+	// serves /stream/ itself, over iroh.
 	PlaybackPath  string `protobuf:"bytes,2,opt,name=playback_path,json=playbackPath,proto3" json:"playback_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

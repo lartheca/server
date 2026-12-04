@@ -66,7 +66,13 @@ pub fn load_or_create(path: &Path) -> Result<SecretKey, IdentityError> {
                         len: bytes.len() as u64,
                     })?;
             let perms = fs::metadata(path).map_err(io_err)?.permissions();
-            if perms.mode() & 0o777 != KEY_MODE {
+            let mode = perms.mode() & 0o777;
+            if mode != KEY_MODE {
+                tracing::warn!(
+                    path = %path.display(),
+                    mode = %format!("{mode:03o}"),
+                    "iroh key file had unexpected permissions; setting mode 600"
+                );
                 fs::set_permissions(path, fs::Permissions::from_mode(KEY_MODE)).map_err(io_err)?;
             }
             Ok(SecretKey::from_bytes(&bytes))

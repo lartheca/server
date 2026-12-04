@@ -6,6 +6,11 @@ info:
     Public REST API of the Lartheca server (server-go).
     This contract is the source of truth: Dart and Swift clients are generated
     from it, and CI checks the implementation against it (ADR-0005).
+
+    Clients reach it over iroh only (ALPN `lartheca/1`, one HTTP/1.1 exchange
+    per bidirectional stream); the server identifies each device by its
+    authenticated iroh NodeID (ADR-0014). Inside the container, `/health` is
+    also served on `127.0.0.1:7700` (TCP) for the health check.
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
