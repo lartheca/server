@@ -6,8 +6,9 @@ services:
     container_name: lartheca
     restart: unless-stopped
     ports:
-      # iroh, the only entry point. Clients connect directly on the LAN and
-      # through this port when it is open to the internet; through a relay
+      # iroh, the only entry point. Clients connect directly on the LAN, and
+      # from outside when you forward UDP 7700 on your router (port mapping
+      # does not reach it from Docker's bridge network); through a relay
       # otherwise.
       - "7700:7700/udp"
     environment:

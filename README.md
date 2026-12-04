@@ -46,10 +46,10 @@ Edit `compose.yaml` first to point `/media` at your library. The compose file pu
 The engine connects to the internet through iroh only (see [network calls](https://github.com/lartheca/docs/blob/main/network-calls.md)):
 
 - **n0's public relays** carry the traffic when an app cannot reach the server directly (NAT, CGNAT). They forward end-to-end encrypted traffic they cannot read, and see which NodeIDs talk to each other, their IP addresses and the traffic volume.
-- **n0's DNS discovery** publishes the server's NodeID and current IP addresses so that apps can find it.
-- **Port mapping**: iroh asks your router (UPnP, NAT-PMP, PCP) to open the UDP port for direct connections. These requests stay on your local network.
+- **n0's DNS discovery** lets apps find the server by its NodeID. The server publishes its NodeID and the URL of its home relay, not its IP addresses; n0 sees the server's public IP address only as the source of the request.
+- **Port mapping**: iroh asks the gateway of its network (UPnP, NAT-PMP, PCP) to open the UDP port for direct connections. These requests stay on your local network. Under Docker's default bridge network they go to the Docker host, not to your router: for direct connections from outside the LAN, forward UDP 7700 on your router yourself (or run the container with `network_mode: host`). Otherwise, connections from outside the LAN go through the relays.
 
-`LARTHECA_IROH_RELAYS=off` turns off the relays and discovery: apps then connect only directly, on the LAN or through the UDP port opened to the internet. `LARTHECA_IROH_RELAYS=https://relay.example.org` uses your own relays instead, without n0 discovery.
+`LARTHECA_IROH_RELAYS=off` turns off the relays and discovery: apps then connect only directly, on the LAN or through the UDP port forwarded on your router. `LARTHECA_IROH_RELAYS=https://relay.example.org` uses your own relays instead, without n0 discovery.
 
 ## Develop without Docker
 
