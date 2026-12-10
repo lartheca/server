@@ -34,7 +34,7 @@ func TestMigrateWithoutDialectFolderFails(t *testing.T) {
 }
 
 // An installation made before migrations moved to sqlite/ has 0001_init
-// recorded under the same version: upgrading must re-apply nothing.
+// recorded under the same version: upgrading must apply only new migrations.
 func TestMovedInitMigrationIsNotReapplied(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "lartheca.db")
@@ -67,8 +67,12 @@ func TestMovedInitMigrationIsNotReapplied(t *testing.T) {
 	}
 	defer s.Close()
 	applied, err := s.Migrate(ctx, migrationsDir())
+	if err != nil || len(applied) != 1 || applied[0] != "0002_access" {
+		t.Fatalf("applied=%v err=%v, want only 0002_access", applied, err)
+	}
+	applied, err = s.Migrate(ctx, migrationsDir())
 	if err != nil || len(applied) != 0 {
-		t.Fatalf("applied=%v err=%v, want nothing applied", applied, err)
+		t.Fatalf("second migration: applied=%v err=%v, want nothing applied", applied, err)
 	}
 	var n int
 	if err := s.db.QueryRow(`SELECT count(*) FROM libraries WHERE id = 'kept'`).Scan(&n); err != nil || n != 1 {
