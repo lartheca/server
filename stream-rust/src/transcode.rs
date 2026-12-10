@@ -1,0 +1,120 @@
+//! One bounded software HLS job. Output is private until a session owns it.
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::process::Command;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+
+pub struct HlsJob {
+    pub dir: PathBuf,
+    stop: watch::Sender<bool>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for HlsJob {
+    fn drop(&mut self) {
+        let _ = self.stop.send(true);
+    }
+}
+
+pub async fn start(
+    slots: Arc<Semaphore>,
+    input: &Path,
+    height: i32,
+    bitrate: i64,
+) -> anyhow::Result<Arc<HlsJob>> {
+    let permit = slots.try_acquire_owned()?;
+    let height = match height {
+        360 | 480 | 720 | 1080 => height,
+        _ => anyhow::bail!("unsupported HLS height"),
+    };
+    if !(500_000..=12_000_000).contains(&bitrate) {
+        anyhow::bail!("unsupported HLS bitrate");
+    }
+    let base = PathBuf::from("/transcode");
+    tokio::fs::create_dir_all(&base).await?;
+    let dir = base.join(uuid::Uuid::new_v4().simple().to_string());
+    tokio::fs::create_dir(&dir).await?;
+    let mut command = Command::new("ffmpeg");
+    command
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"])
+        .arg("-i").arg(input)
+        .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1"])
+        .args(["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
+        .arg("-vf").arg(format!("scale=-2:min(ih\\,{height})"))
+        .arg("-b:v").arg(bitrate.to_string())
+        .arg("-maxrate").arg(bitrate.to_string())
+        .arg("-bufsize").arg((bitrate * 2).to_string())
+        .args(["-threads", "2", "-force_key_frames", "expr:gte(t,n_forced*4)"])
+        .args(["-c:a", "aac", "-b:a", "128k", "-ac", "2"])
+        .args(["-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
+            "-hls_playlist_type", "event", "-hls_flags", "temp_file+independent_segments"])
+        .arg("-hls_segment_filename").arg(dir.join("seg-%06d.ts"))
+        .arg(dir.join("index.m3u8"));
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            return Err(err.into());
+        }
+    };
+    let (stop, mut stopped) = watch::channel(false);
+    let work_dir = dir.clone();
+    tokio::spawn(async move {
+        // Bound runtime and output footprint. The event playlist retains
+        // earlier segments, so the first implementation is not unlimited.
+        let deadline = tokio::time::sleep(Duration::from_secs(4 * 3600));
+        tokio::pin!(deadline);
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tokio::select! {
+                _ = stopped.changed() => break,
+                _ = &mut deadline => break,
+                result = child.wait() => {
+                    if result.is_ok_and(|status| status.success()) {
+                        let _ = stopped.changed().await;
+                    }
+                    break;
+                }
+                _ = tick.tick() => {
+                    let mut total = 0u64;
+                    if let Ok(mut entries) = tokio::fs::read_dir(&work_dir).await {
+                        while let Ok(Some(entry)) = entries.next_entry().await {
+                            if let Ok(meta) = entry.metadata().await {
+                                total = total.saturating_add(meta.len());
+                            }
+                        }
+                    }
+                    if total > 2 * 1024 * 1024 * 1024 { break; }
+                }
+            }
+        }
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        let _ = tokio::fs::remove_dir_all(&work_dir).await;
+    });
+    Ok(Arc::new(HlsJob { dir, stop, _permit: permit }))
+}
+
+pub fn valid_segment(name: &str) -> bool {
+    name.len() == 13 && name.starts_with("seg-") && name.ends_with(".ts")
+        && name.as_bytes()[4..10].iter().all(u8::is_ascii_digit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_generated_segment_names_are_allowed() {
+        assert!(valid_segment("seg-000001.ts"));
+        for name in ["../secret.ts", "seg-00001.ts", "index.m3u8", "seg-000001.ts.tmp"] {
+            assert!(!valid_segment(name));
+        }
+    }
+}
