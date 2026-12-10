@@ -1,0 +1,45 @@
+package httpapi
+
+import (
+	"testing"
+
+	pb "github.com/lartheca/server/server-go/internal/gen/enginev1"
+)
+
+func TestChoosePlayback(t *testing.T) {
+	cases := []struct {
+		name, container, video, audio string
+		height int32
+		hdr, processing, hls, playerHDR bool
+		want string
+	}{
+		{"native", "mov", "h264", "aac", 1080, false, true, true, false, "direct_play"},
+		{"container", "matroska", "h264", "aac", 1080, false, true, true, false, "direct_stream"},
+		{"audio", "mov", "h264", "dts", 1080, false, true, true, false, "direct_stream"},
+		{"codec", "matroska", "hevc", "aac", 1080, false, true, true, false, "hls"},
+		{"resolution", "mov", "h264", "aac", 2160, false, true, true, false, "hls"},
+		{"hdr", "matroska", "hevc", "aac", 1080, true, true, true, false, ""},
+		{"native hdr", "mov", "h264", "aac", 1080, true, false, false, true, "direct_play"},
+		{"disabled", "matroska", "h264", "aac", 1080, false, false, true, false, ""},
+		{"no hls", "matroska", "h264", "aac", 1080, false, true, false, false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opt := playbackOptions{Mode:"auto", Capabilities:&playerCapabilities{
+				Containers:[]string{"mov"}, VideoCodecs:[]string{"h264"}, AudioCodecs:[]string{"aac"},
+				MaxHeight:1080, HLS:tc.hls, HDR:tc.playerHDR,
+			}}
+			info := &pb.ProbeResponse{Container:tc.container, Streams:[]*pb.Stream{
+				{Kind:pb.StreamKind_STREAM_KIND_VIDEO, Codec:tc.video, Height:tc.height, Hdr:tc.hdr},
+				{Kind:pb.StreamKind_STREAM_KIND_AUDIO, Codec:tc.audio},
+			}}
+			got, ok := choosePlayback(opt,info,tc.processing)
+			if ok != (tc.want!="") || ok && got.Mode!=tc.want {
+				t.Fatalf("got %s, %v; want %s",got.Mode,ok,tc.want)
+			}
+			if got.Mode=="hls" && (got.MaxHeight!=720 || got.MaxBitrate!=3000000) {
+				t.Fatalf("unexpected default quality: %+v",got)
+			}
+		})
+	}
+}
