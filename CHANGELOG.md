@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Internal account persistence: transactional creation of an account and its main profile, case-insensitive email lookup without credential hashes, and cross-dialect regression tests. No authentication handlers or password hashing yet.
+
 - Migration `0002_access` for SQLite and PostgreSQL: profiles, devices, device-bound sessions, profile unlocks, tickets and profile progress (ADR-0014). Legacy progress and refresh-token tables are retained pending explicit cleanup; no authentication handlers yet.
 
 - iroh is the server's only entry point: apps connect to the engine over iroh (UDP `LARTHECA_IROH_PORT`, default `7700`) using tickets built by the engine's `MakeTicket` RPC (server-go hands them out in a later step). `/config/iroh.key` is the server's identity: back it up with `/config`, losing it means every device pairs again. iroh uses n0's public relays and n0 DNS discovery by default (the server publishes its NodeID and home relay URL, not its IP addresses); `LARTHECA_IROH_RELAYS=off` turns both off. Port mapping (UPnP, NAT-PMP, PCP) is on, but under Docker's default bridge network it does not reach the router, and the server knows only its container address: apps connect through the relays (or a direct path found by hole punching). Direct LAN connections and `LARTHECA_IROH_RELAYS=off` need `network_mode: host`; forward UDP 7700 on the router for direct connections from outside the LAN. The image exposes `7700/udp` (`compose.yaml` publishes `7700:7700/udp`); TCP 7700 answers only `GET /api/v1/health`, on `127.0.0.1` inside the container, for the Docker health check. The engine builds with Rust 1.99.1 (iroh needs 1.91 or later).
