@@ -47,6 +47,35 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /account/password:
+    put:
+      tags: [accounts]
+      operationId: changeOwnPassword
+      summary: Change the current account password and revoke other sessions
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password, minLength: 1, maxLength: 1024, writeOnly: true }
+                new_password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+      responses:
+        "204": { description: Password changed and other account sessions revoked }
+        "400": { description: Invalid password format }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { description: Too many requests }
+
   /account/sessions:
     get:
       tags: [accounts]
