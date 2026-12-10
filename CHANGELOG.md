@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Local operator CLI for creating, listing, enabling and disabling libraries with explicit administrator ownership. Requires trusted container shell access; not exposed over HTTP. Scan remains an authenticated API operation.
+
 - Private upload journal under the configuration volume; synced offsets and restart recovery of partial uploads, including recovery after publication before completion is recorded. Automatic indexing and scheduled expiry cleanup remain pending.
 
 - Opt-in administrator video uploads over binary chunks (512 KiB, up to 100 GiB per file), device/account ownership, SHA-256 verification and no-clobber publication. Upload state is process-local; server restart recovery, automatic indexing, disk quotas and scheduled cleanup remain pending. Keep media mounts read-only unless uploads are explicitly needed.
