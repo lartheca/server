@@ -46,3 +46,16 @@ func (s *Store) AccountByEmail(ctx context.Context, email string) (Account, erro
 	err := s.db.QueryRowContext(ctx, s.q(`SELECT id, username, display_name, is_admin, can_approve_devices FROM users WHERE lower(username) = lower(?)`), strings.TrimSpace(email)).Scan(&a.ID, &a.Email, &a.DisplayName, &a.IsAdmin, &a.CanApproveDevices)
 	return a, err
 }
+
+// LoginCredential returns the hash only to the authentication layer, for an
+// eligible account and approved device. Never serialize or log the result.
+func (s *Store) LoginCredential(ctx context.Context, nodeID, email string, now time.Time) (string, string, error) {
+	var userID, hash string
+	err := s.db.QueryRowContext(ctx, s.q(`
+		SELECT u.id, u.password_hash FROM users u JOIN devices d ON d.node_id = ?
+		WHERE lower(u.username) = lower(?) AND d.status = 'approved'
+		  AND (d.locked_user_id IS NULL OR d.locked_user_id = u.id)
+		  AND u.disabled_at IS NULL AND (u.expires_at IS NULL OR u.expires_at > ?)
+	`), nodeID, strings.TrimSpace(email), timeArg(now)).Scan(&userID, &hash)
+	return userID, hash, err
+}
