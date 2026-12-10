@@ -55,7 +55,7 @@ func (s *Store) lockBootstrap(ctx context.Context, tx *sql.Tx) error {
 
 type BootstrapInput struct {
 	Token, NodeID, Email, PasswordHash, ProfileName, PINHash, DeviceName, Platform string
-	Shared                                                                      bool
+	Shared                                                                         bool
 }
 
 // CompleteBootstrap consumes the ticket and creates the first admin, main
