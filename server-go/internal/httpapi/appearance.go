@@ -17,6 +17,7 @@ import (
 )
 
 var appearanceEnums = map[string][]string{
+	"visual_style": {"cinema", "liquid_glass", "glassmorphism", "neumorphism", "flat", "material", "brutalist", "minimal", "retro", "editorial", "cyberpunk", "skeuomorphic"},
 	"logo_alignment": {"start", "center", "end"},
 	"background_fit": {"cover", "contain", "fill"},
 	"background_alignment": {"center", "top", "bottom", "left", "right"},
