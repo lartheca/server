@@ -96,7 +96,7 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 		}
 	}
 	switch opt.Mode{
-	case "direct_play":
+	case "direct_play", "direct_stream":
 		if opt.MaxHeight!=0 || opt.MaxBitrate!=0{writeProblem(w,400,"Quality options require HLS","");return opt,false}
 	case "hls":
 		if opt.MaxHeight==0{opt.MaxHeight=720}
@@ -126,14 +126,15 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	client,closeConn,err:=s.engineClient()
 	if err!=nil{writeProblem(w,503,"Media engine unavailable","");return}
 	defer closeConn()
-	ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second)
+	ctx,cancel:=context.WithTimeout(r.Context(),40*time.Second)
 	defer cancel()
 	token,digest:=store.NewOpaqueToken()
 	request:=&pb.StartSessionRequest{Path:f.Path,StreamingToken:token,Mode:pb.PlaybackMode_PLAYBACK_MODE_DIRECT_PLAY}
 	suffix:="/file"
-	if opt.Mode=="hls"{
+	if opt.Mode=="hls" || opt.Mode=="direct_stream"{
 		request.Mode=pb.PlaybackMode_PLAYBACK_MODE_HLS_TRANSCODE
 		request.VideoCodec="h264"
+		if opt.Mode=="direct_stream"{request.VideoCodec="copy"}
 		request.AudioCodec="aac"
 		request.MaxHeight=opt.MaxHeight
 		request.MaxBitrateBps=opt.MaxBitrate
