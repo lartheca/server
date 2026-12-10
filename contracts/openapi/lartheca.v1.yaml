@@ -89,6 +89,38 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /admin/libraries/{libraryId}/scan:
+    post:
+      tags: [libraries]
+      operationId: scanManagedLibrary
+      summary: Reconcile an enabled movie or series library with local storage
+      description: Synchronous bounded scan; unavailable roots are preserved and per-file errors are counted without disclosing paths.
+      parameters:
+        - { $ref: "#/components/parameters/LibraryId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Scan report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added, updated, unchanged, missing, skipped, errors]
+                properties:
+                  added: { type: integer, minimum: 0 }
+                  updated: { type: integer, minimum: 0 }
+                  unchanged: { type: integer, minimum: 0 }
+                  missing: { type: integer, minimum: 0 }
+                  skipped: { type: integer, minimum: 0 }
+                  errors: { type: integer, minimum: 0 }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { description: Scan interrupted; partial results may have been committed }
+
   /admin/libraries/{libraryId}/enabled:
     put:
       tags: [libraries]
@@ -1067,8 +1099,13 @@ paths:
     get:
       tags: [libraries]
       operationId: listLibraries
-      summary: Libraries visible to the current user
-      description: Restricted libraries are omitted entirely unless the user holds a grant.
+      summary: Enabled libraries visible to the unlocked profile
+      description: Requires an explicit account grant. Restricted libraries and age-restricted profiles are excluded until classification and private-space authorization are implemented.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
       responses:
         "200":
           description: Libraries
@@ -1078,6 +1115,7 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/Library" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /libraries/{libraryId}/items:
     get:
@@ -1391,6 +1429,7 @@ components:
         name: { type: string }
         universe: { $ref: "#/components/schemas/Universe" }
         is_restricted: { type: boolean }
+        media_type: { type: string }
 
     MediaKind:
       type: string
