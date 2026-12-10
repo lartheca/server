@@ -252,6 +252,11 @@ paths:
       operationId: listDevices
       summary: List devices visible to the authorized approver
       description: Requires an unlocked main profile. Administrators see all devices; delegated approvers see only requests addressed to their account and devices locked to that account.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
       responses:
         "200":
           description: Visible devices
@@ -270,6 +275,10 @@ paths:
       summary: Approve a pending device
       description: Requires an authorized unlocked main profile. Delegated approval always locks the device to the approver's account.
       parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
         - { $ref: "#/components/parameters/DeviceId" }
       responses:
         "204": { description: Device approved }
@@ -285,6 +294,10 @@ paths:
       summary: Revoke a device and its sessions
       description: Requires an authorized unlocked main profile. Revocation invalidates device sessions and profile unlocks.
       parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
         - { $ref: "#/components/parameters/DeviceId" }
       responses:
         "204": { description: Device revoked }
