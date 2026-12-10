@@ -63,7 +63,16 @@ func (s *Server) probeVideo(w http.ResponseWriter,r *http.Request){
 	result,err:=client.Probe(ctx,&pb.ProbeRequest{Path:f.Path})
 	if err!=nil{writeProblem(w,503,"Media probe unavailable","");return}
 	w.Header().Set("Cache-Control","no-store")
-	writeJSON(w,200,result)
+	streams:=make([]map[string]any,0,len(result.GetStreams()))
+	for _,track:=range result.GetStreams(){
+		streams=append(streams,map[string]any{
+			"index":track.GetIndex(),"kind":track.GetKind().String(),"codec":track.GetCodec(),
+			"language":track.GetLanguage(),"title":track.GetTitle(),"width":track.GetWidth(),
+			"height":track.GetHeight(),"hdr":track.GetHdr(),"channels":track.GetChannels(),
+			"is_default":track.GetIsDefault(),"is_forced":track.GetIsForced(),
+		})
+	}
+	writeJSON(w,200,map[string]any{"container":result.GetContainer(),"duration_ms":result.GetDurationMs(),"size_bytes":result.GetSizeBytes(),"streams":streams})
 }
 
 func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
