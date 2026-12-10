@@ -114,6 +114,7 @@ paths:
                   mode: { type: string, enum: [direct_play, direct_stream, hls] }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: No compatible playback mode }
         "503": { description: Playback engine unavailable }
   /media/{itemId}/probe:
     get:
