@@ -29,6 +29,11 @@ async fn run() -> anyhow::Result<()> {
     io::stdin().read_line(&mut input)?;
     let ticket = ticket::LarthecaTicket::decode_string(input.trim())
         .map_err(|_| anyhow::anyhow!("invalid ticket"))?;
+    match (&ticket.purpose, &ticket.token) {
+        (ticket::TicketPurpose::Server, None) => {}
+        (ticket::TicketPurpose::Server, Some(_)) | (_, None) => bail!("invalid ticket purpose"),
+        (_, Some(token)) => ticket::validate_token(token)?,
+    }
     drop(input);
     let mut addr = ticket.addr;
     if let Some(value) = std::env::var_os("LARTHECA_PROBE_DIRECT_ADDR") {
