@@ -45,7 +45,7 @@ func (s *Store) IssueProfileUnlock(ctx context.Context, session DeviceSession, p
 	if session.ExpiresAt.Before(expires) {
 		expires = session.ExpiresAt
 	}
-	if !expires.After(now) || verifiedHash == "" {
+	if !expires.After(now)  {
 		return "", time.Time{}, ErrSessionDenied
 	}
 	token, digest := NewOpaqueToken()
@@ -54,7 +54,7 @@ func (s *Store) IssueProfileUnlock(ctx context.Context, session DeviceSession, p
 		SELECT ?, x.id, x.user_id, p.id, ?, ?
 		FROM device_sessions x JOIN profiles p ON p.user_id = x.user_id
 		JOIN devices d ON d.id = x.device_id JOIN users u ON u.id = x.user_id
-		WHERE x.id = ? AND x.user_id = ? AND p.id = ? AND p.pin_hash = ?
+		WHERE x.id = ? AND x.user_id = ? AND p.id = ? AND COALESCE(p.pin_hash, '') = ?
 		  AND x.revoked_at IS NULL AND x.expires_at > ?
 		  AND d.status = 'approved' AND (d.locked_user_id IS NULL OR d.locked_user_id = u.id)
 		  AND u.disabled_at IS NULL AND (u.expires_at IS NULL OR u.expires_at > ?)
@@ -85,7 +85,7 @@ func (s *Store) ResolveMainUnlock(ctx context.Context, session DeviceSession, to
 		JOIN device_sessions x ON x.id = k.session_id AND x.user_id = k.user_id
 		JOIN devices d ON d.id = x.device_id JOIN users u ON u.id = x.user_id
 		WHERE k.token_hash = ? AND k.session_id = ? AND k.user_id = ?
-		  AND k.expires_at > ? AND p.is_main = ? AND p.pin_hash IS NOT NULL
+		  AND k.expires_at > ? AND p.is_main = ?
 		  AND x.revoked_at IS NULL AND x.expires_at > ?
 		  AND d.status = 'approved' AND (d.locked_user_id IS NULL OR d.locked_user_id = u.id)
 		  AND u.disabled_at IS NULL AND (u.expires_at IS NULL OR u.expires_at > ?)
