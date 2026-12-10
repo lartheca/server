@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::process::Command;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{Semaphore, watch};
 
 pub struct HlsJob {
     pub dir: PathBuf,
     stop: watch::Sender<bool>,
-    _permit: OwnedSemaphorePermit,
+
 }
 
 impl Drop for HlsJob {
@@ -24,14 +24,19 @@ pub async fn start(
     input: &Path,
     height: i32,
     bitrate: i64,
+    copy_video: bool,
 ) -> anyhow::Result<Arc<HlsJob>> {
     let permit = slots.try_acquire_owned()?;
-    let height = match height {
+    if !copy_video {
+    match height {
         360 | 480 | 720 | 1080 => height,
         _ => anyhow::bail!("unsupported HLS height"),
     };
     if !(500_000..=12_000_000).contains(&bitrate) {
         anyhow::bail!("unsupported HLS bitrate");
+    }
+    } else if height != 0 || bitrate != 0 {
+        anyhow::bail!("quality options are not valid for remux");
     }
     let base = PathBuf::from("/transcode");
     tokio::fs::create_dir_all(&base).await?;
@@ -46,12 +51,18 @@ pub async fn start(
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"])
         .arg("-i").arg(input)
         .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1"])
-        .args(["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
+        ;
+    if copy_video {
+        command.args(["-c:v", "copy"]);
+    } else {
+        command.args(["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
         .arg("-vf").arg(format!("scale=-2:min(ih\\,{height})"))
         .arg("-b:v").arg(bitrate.to_string())
         .arg("-maxrate").arg(bitrate.to_string())
         .arg("-bufsize").arg((bitrate * 2).to_string())
-        .args(["-threads", "2", "-force_key_frames", "expr:gte(t,n_forced*4)"])
+        .args(["-threads", "2", "-force_key_frames", "expr:gte(t,n_forced*4)"]);
+    }
+    command
         .args(["-c:a", "aac", "-b:a", "128k", "-ac", "2"])
         .args(["-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
             "-hls_playlist_type", "event", "-hls_flags", "temp_file+independent_segments"])
@@ -67,6 +78,7 @@ pub async fn start(
     let (stop, mut stopped) = watch::channel(false);
     let work_dir = dir.clone();
     tokio::spawn(async move {
+        let _permit = permit;
         // Bound runtime and output footprint. The event playlist retains
         // earlier segments, so the first implementation is not unlimited.
         let deadline = tokio::time::sleep(Duration::from_secs(4 * 3600));
@@ -99,7 +111,7 @@ pub async fn start(
         let _ = child.wait().await;
         let _ = tokio::fs::remove_dir_all(&work_dir).await;
     });
-    Ok(Arc::new(HlsJob { dir, stop, _permit: permit }))
+    Ok(Arc::new(HlsJob { dir, stop }))
 }
 
 pub fn valid_segment(name: &str) -> bool {
