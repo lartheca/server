@@ -108,14 +108,21 @@ func (s *Server) createMediaUpload(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 409, "Destination unavailable or already exists", "")
 		return
 	}
-	file, err := os.CreateTemp(root, ".lartheca-upload-*.part")
+	id := store.NewID()
+	file, err := os.OpenFile(filepath.Join(root, ".lartheca-upload-"+id+".part"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		writeProblem(w, 503, "Upload storage unavailable", "")
 		return
 	}
-	u := &mediaUpload{ID: store.NewID(), LibraryID: item.ID, Filename: in.Filename,
+	u := &mediaUpload{ID: id, LibraryID: item.ID, Filename: in.Filename,
 		Size: in.Size, State: "pending", owner: session.UserID, device: session.DeviceID,
 		root: root, digest: in.SHA256, file: file, temp: file.Name(), touched: time.Now()}
+	if err := s.persistUpload(u); err != nil {
+		file.Close()
+		_ = os.Remove(u.temp)
+		writeProblem(w, 503, "Upload journal unavailable", "")
+		return
+	}
 	s.uploads[u.ID] = u
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 201, u)
@@ -128,6 +135,7 @@ func (s *Server) pruneUploads() {
 				_ = u.file.Close()
 				_ = os.Remove(u.temp)
 			}
+			_ = s.removeUploadJournal(id)
 			delete(s.uploads, id)
 		}
 	}
@@ -148,7 +156,11 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.libraryMu.Unlock()
 	s.pruneUploads()
-	u := s.uploads[r.PathValue("uploadId")]
+	id := r.PathValue("uploadId")
+	if s.uploads[id] == nil {
+		_ = s.recoverUpload(id)
+	}
+	u := s.uploads[id]
 	if u == nil || u.owner != session.UserID || u.device != session.DeviceID {
 		writeProblem(w, 404, "Upload not found", "")
 		return
@@ -182,6 +194,14 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
+		if _, err := canonicalLibraryPaths(s.mediaRoot, []string{u.root}); err != nil {
+			writeProblem(w, 503, "Upload destination unavailable", "")
+			return
+		}
+		if err := s.removeUploadJournal(u.ID); err != nil {
+			writeProblem(w, 503, "Upload journal unavailable", "")
+			return
+		}
 		_ = u.file.Close()
 		_ = os.Remove(u.temp)
 		delete(s.uploads, u.ID)
@@ -213,8 +233,20 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, 503, "Upload write failed", "")
 			return
 		}
+		if err := u.file.Sync(); err != nil {
+			_ = u.file.Truncate(u.Offset)
+			writeProblem(w, 503, "Upload sync failed", "")
+			return
+		}
+		previous := u.Offset
 		u.Offset += int64(n)
 		u.touched = time.Now()
+		if err := s.persistUpload(u); err != nil {
+			u.Offset = previous
+			_ = u.file.Truncate(previous)
+			writeProblem(w, 503, "Upload journal unavailable", "")
+			return
+		}
 		writeJSON(w, 200, u)
 		return
 	}
@@ -250,10 +282,16 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 409, "Cannot publish upload without overwriting", "")
 		return
 	}
+	u.State = "complete"
+	u.touched = time.Now()
+	if err := s.persistUpload(u); err != nil {
+		_ = u.file.Close()
+		delete(s.uploads, u.ID)
+		writeProblem(w, 503, "Upload published; retry status recovery", "")
+		return
+	}
 	_ = u.file.Close()
 	_ = os.Remove(u.temp)
 	u.file = nil
-	u.State = "complete"
-	u.touched = time.Now()
 	writeJSON(w, 200, u)
 }
