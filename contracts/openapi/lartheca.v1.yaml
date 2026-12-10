@@ -311,6 +311,11 @@ paths:
       operationId: createDeviceTicket
       summary: Issue a device pairing ticket
       description: Requires an unlocked administrator main profile. An optional account ID locks the paired device to that account.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -319,7 +324,7 @@ paths:
               type: object
               properties:
                 account_id: { type: string }
-                expires_in: { type: integer, minimum: 1 }
+                expires_in: { type: integer, minimum: 1, maximum: 604800, default: 86400 }
               additionalProperties: false
       responses:
         "201":
@@ -330,6 +335,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Ticket engine unavailable }
 
   /invitations:
     post:
@@ -337,6 +343,11 @@ paths:
       operationId: createInvitation
       summary: Issue an account invitation
       description: Requires an unlocked administrator main profile. The server does not send email or SMS.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -344,8 +355,8 @@ paths:
             schema:
               type: object
               properties:
-                max_uses: { type: integer, minimum: 1, default: 1 }
-                expires_in: { type: integer, minimum: 1, default: 604800 }
+                max_uses: { type: integer, minimum: 1, maximum: 100, default: 1 }
+                expires_in: { type: integer, minimum: 1, maximum: 604800, default: 604800 }
               additionalProperties: false
       responses:
         "201":
@@ -356,6 +367,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Ticket engine unavailable }
 
   /invitations/redeem:
     post:
