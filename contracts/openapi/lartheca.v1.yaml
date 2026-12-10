@@ -47,6 +47,58 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /discovery:
+    get:
+      tags: [media]
+      operationId: discoverMedia
+      summary: Discover popular movies or series, or search for a title
+      description: Requires an unlocked unrestricted profile. Results are not proof of local availability or request eligibility.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - name: kind
+          in: query
+          required: true
+          schema: { type: string, enum: [movie, series] }
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 100 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 1 }
+      responses:
+        "200":
+          description: Discovery results, excluding adult-marked content
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page, total_pages]
+                properties:
+                  page: { type: integer }
+                  total_pages: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [tmdb_id, kind, title, overview, date, rating, can_request]
+                      properties:
+                        tmdb_id: { type: integer }
+                        kind: { type: string, enum: [movie, series] }
+                        title: { type: string }
+                        overview: { type: string }
+                        date: { type: string }
+                        rating: { type: number }
+                        can_request: { type: boolean, const: false }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { description: Discovery temporarily rate limited }
+        "503": { description: TMDB not configured or unavailable }
+
   /providers/{providerId}/test:
     post:
       tags: [system]
