@@ -1,4 +1,6 @@
 use std::process::Stdio;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 
 use iroh::Endpoint;
 use iroh_tickets::Ticket;
@@ -20,6 +22,7 @@ pub struct Engine {
     cfg: Config,
     sessions: Sessions,
     endpoint: Endpoint,
+    transcode_slots: Arc<Semaphore>,
 }
 
 impl Engine {
@@ -28,6 +31,7 @@ impl Engine {
             cfg,
             sessions,
             endpoint,
+            transcode_slots: Arc::new(Semaphore::new(1)),
         }
     }
 }
@@ -95,9 +99,7 @@ impl EngineService for Engine {
                         "transcoding is disabled on this server",
                     ));
                 }
-                return Err(Status::unimplemented(
-                    "HLS transcoding: not implemented yet",
-                ));
+                Mode::Hls
             }
             _ => return Err(Status::invalid_argument("mode must be set")),
         };
@@ -105,10 +107,25 @@ impl EngineService for Engine {
         let path = media_path::resolve(&self.cfg.media_dir, &req.path)
             .await
             .map_err(path_status)?;
-        let id = self.sessions.open(req.streaming_token, path, mode).await;
+        let id = match mode {
+            Mode::DirectPlay => self.sessions.open(req.streaming_token, path, mode).await,
+            Mode::Hls => {
+                if req.start_position_ms != 0 || !matches!(req.video_codec.as_str(), "" | "h264")
+                    || !matches!(req.audio_codec.as_str(), "" | "aac") {
+                    return Err(Status::invalid_argument("unsupported HLS options"));
+                }
+                let job = crate::transcode::start(self.transcode_slots.clone(), &path,
+                    req.max_height, req.max_bitrate_bps).await
+                    .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
+                self.sessions.open_hls(req.streaming_token, path, job).await
+            }
+        };
         tracing::info!(session = %id, ?mode, "playback session opened");
         Ok(Response::new(StartSessionResponse {
-            playback_path: format!("/stream/{id}/file"),
+            playback_path: match mode {
+                Mode::DirectPlay => format!("/stream/{id}/file"),
+                Mode::Hls => format!("/stream/{id}/index.m3u8"),
+            },
             session_id: id,
         }))
     }
@@ -356,7 +373,7 @@ mod tests {
             ),
             (
                 start(f.clone(), PlaybackMode::HlsTranscode, TOKEN),
-                Code::Unimplemented,
+                Code::FailedPrecondition,
             ),
             (
                 start("/etc/passwd".into(), PlaybackMode::DirectPlay, TOKEN),
