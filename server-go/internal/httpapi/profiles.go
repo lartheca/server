@@ -89,3 +89,31 @@ func (s *Server) unlockProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"unlock_token": token, "expires_at": expires})
 }
+
+func (s *Server) updateProfileAvatar(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.mainSession(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Avatar string `json:"avatar"`
+	}
+	if !decodeAccess(w, r, &in) {
+		return
+	}
+	switch in.Avatar {
+	case "default", "cat", "dog", "rabbit", "bird", "robot", "fox", "bear", "owl", "panda", "astronaut", "dinosaur":
+	default:
+		writeProblem(w, 400, "Invalid avatar", "")
+		return
+	}
+	err := s.store.UpdateProfileAvatar(r.Context(), session, r.Header.Get("X-Lartheca-Profile-Unlock"), r.PathValue("profileId"), in.Avatar, time.Now())
+	switch {
+	case errors.Is(err, store.ErrSessionDenied):
+		writeProblem(w, 403, "Profile operation denied", "")
+	case err != nil:
+		writeProblem(w, 500, "Profile update failed", "")
+	default:
+		w.WriteHeader(204)
+	}
+}
