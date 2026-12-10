@@ -41,6 +41,10 @@ func run(log *slog.Logger) error {
 	}
 	defer db.Close()
 
+	if err := announceBootstrap(ctx, db, cfg.EngineSocket, log); err != nil {
+		return err
+	}
+
 	api := httpapi.New(engine.Prober{Socket: cfg.EngineSocket}, log)
 	if err := api.EnableAccess(db); err != nil {
 		return err
