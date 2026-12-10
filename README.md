@@ -11,7 +11,7 @@ They talk over gRPC on a Unix socket, supervised by s6-overlay. Design and decis
 
 Clients reach the server only over [iroh](https://www.iroh.computer/) (QUIC, ALPN `lartheca/1`, one HTTP/1.1 exchange per stream), on UDP port 7700. The engine serves media bytes under `/stream/` itself and forwards every other request to server-go's API on a Unix socket, with the client's authenticated iroh NodeID. TCP port 7700 answers only `GET /api/v1/health`, on `127.0.0.1`, for the Docker health check.
 
-**Status:** V0 scaffolding. The engine serves `Health`, `Probe`, `MakeTicket` and Direct Play sessions (`StartSession`, `StopSession`, HTTP Range streaming under `/stream/`); the API serves `GET /api/v1/health`, which reports whether the engine answers its gRPC `Health` call.
+**Status (2026-12-10):** development alpha on draft [PR #22](https://github.com/lartheca/server/pull/22). Local macOS/OrbStack testing demonstrated native bootstrap, sign-in, branding, encrypted provider credentials and connection tests. TMDB discovery is implemented but awaits local validation. Library-to-player authorization, external-service integrations and HLS are incomplete. V1 target: 2026-12-30, conditional on release gates. See [development status](https://github.com/lartheca/docs/blob/docs/contributor-progress/development-status.md) and [roadmap](https://github.com/lartheca/docs/blob/docs/contributor-progress/roadmap.md).
 
 ## Layout
 
@@ -39,11 +39,13 @@ Edit `compose.yaml` first to point `/media` at your library. The compose file pu
 
 ### Back up `/config`
 
-`/config` holds the database and `iroh.key`. `/config/iroh.key` is the server's identity (its iroh NodeID): if it is lost, the server gets a new one and every device must pair again. Back it up with the rest of `/config`, and keep it private.
+`/config` holds the SQLite database (unless configured otherwise), `iroh.key` and `provider-vault.key`. The vault key is a 32-byte secret with mode 0600; preserve it with the matching database or stored provider credentials cannot be decrypted. For PostgreSQL, back up the external database as well. Use consistent database backups; do not copy a live SQLite database without its WAL or a supported backup procedure. `/config/iroh.key` is the server's identity (its iroh NodeID): if it is lost, the server gets a new one and every device must pair again. Back it up with the rest of `/config`, and keep it private.
 
 ### Network
 
-The engine connects to the internet through iroh only (see [network calls](https://github.com/lartheca/docs/blob/main/network-calls.md)):
+The engine uses iroh for client connectivity (see [network calls](https://github.com/lartheca/docs/blob/docs/contributor-progress/network-calls.md)). The Go API also makes optional HTTPS requests to fixed TMDB and Fanart.tv endpoints using administrator-provided credentials; no client keys are returned. TMDB discovery sends search text and language to TMDB. Arr integration menus do not yet imply active connectors.
+
+The iroh network paths are:
 
 - **n0's public relays** carry the traffic when an app cannot reach the server directly (NAT, CGNAT). They forward end-to-end encrypted traffic they cannot read, and see which NodeIDs talk to each other, their IP addresses and the traffic volume.
 - **n0's DNS discovery** lets apps find the server by its NodeID. The server publishes its NodeID and the URL of its home relay, not its IP addresses; n0 sees the server's public IP address only as the source of the request.
@@ -72,7 +74,7 @@ make check        # fmt, lint, tests for both sides
 | `LARTHECA_API_SOCKET` | `/run/lartheca/api.sock` | both (the API, forwarded by the engine's iroh gateway) |
 | `LARTHECA_IROH_PORT` | `7700` | engine (IPv4 UDP port of the iroh endpoint; IPv6 uses a port chosen at start) |
 | `LARTHECA_IROH_RELAYS` | empty | engine: empty or `n0` uses n0's public relays and DNS discovery; `off` turns both off (direct connections only, which needs `network_mode: host`); a comma-separated list of `https://` URLs uses those relays, without n0 discovery. Relay URLs with credentials, and any other value, stop the engine. |
-| `LARTHECA_CONFIG_DIR` | `/config` | both (the SQLite database `lartheca.db` and the iroh identity `iroh.key`; must be local storage) |
+| `LARTHECA_CONFIG_DIR` | `/config` | both (the SQLite database `lartheca.db` the iroh identity `iroh.key` and `provider-vault.key`; must be local storage) |
 | `LARTHECA_DATABASE_URL` | empty | api: empty keeps SQLite in `LARTHECA_CONFIG_DIR`; `sqlite:/absolute/path.db` puts the SQLite file elsewhere (local storage only, never SMB/NFS); `postgres://user:password@host:5432/database` uses PostgreSQL. Any other value stops the server. Never logged. |
 | `LARTHECA_DATABASE_MAX_CONNS` | `10` | api (PostgreSQL pool size; SQLite always uses one connection) |
 | `LARTHECA_MIGRATIONS_DIR` | `/usr/share/lartheca/migrations` | api (applied at startup from its `sqlite/` or `postgres/` subfolder) |
