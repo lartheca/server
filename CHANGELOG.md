@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Account-scoped profile listing and session-bound profile unlocks (maximum 15 minutes), including PIN-free profile selection. Device administration endpoints require a main-profile unlock header and administrator or delegated permissions. Full bootstrap-to-device-revocation HTTP integration test added; account-level throttling and concurrent authorization hardening remain pending.
+
 - First administrator bootstrap: startup rotates a 24-hour single-use setup ticket until an administrator exists; trusted setup endpoint hashes credentials and atomically creates the administrator, main profile and approved device while consuming the ticket. Setup ticket is deliberately logged for the local operator; keep it private. Tests cover rotation, rollback, concurrent setup and replay.
 
 - Argon2id password/PIN hashing with fixed-cost PHC validation, bounded concurrent authentication work and per-device cooldown. Device request/status and device-bound login/logout handlers are wired only to the trusted Unix API socket. HTTP integration tests added; bootstrap, account-level throttling and profile authorization remain pending.
