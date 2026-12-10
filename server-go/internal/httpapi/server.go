@@ -69,6 +69,8 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("GET /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("POST /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("PUT /api/v1/admin/libraries/{libraryId}/enabled", s.setLibraryEnabled)
+		mux.HandleFunc("PUT /api/v1/admin/libraries/{libraryId}", s.editManagedLibrary)
+		mux.HandleFunc("DELETE /api/v1/admin/libraries/{libraryId}", s.editManagedLibrary)
 		mux.HandleFunc("GET /api/v1/discovery", s.discoverMedia)
 		mux.HandleFunc("GET /api/v1/discovery/{kind}/{tmdbId}", s.discoveryDetails)
 		mux.HandleFunc("GET /api/v1/discovery/artwork/{artworkId}", s.getDiscoveryArtwork)
