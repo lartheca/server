@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"bytes"
+	"encoding/json"
+	"io"
 	"crypto/subtle"
 	"net/http"
 	"os"
@@ -75,8 +78,42 @@ func (s *Server) probeVideo(w http.ResponseWriter,r *http.Request){
 	writeJSON(w,200,map[string]any{"container":result.GetContainer(),"duration_ms":result.GetDurationMs(),"size_bytes":result.GetSizeBytes(),"streams":streams})
 }
 
+type playbackOptions struct {
+	Mode string `json:"mode"`
+	MaxHeight int32 `json:"max_height"`
+	MaxBitrate int64 `json:"max_bitrate_bps"`
+}
+
+func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,bool){
+	opt:=playbackOptions{Mode:"direct_play"}
+	raw,err:=io.ReadAll(http.MaxBytesReader(w,r.Body,8192))
+	if err!=nil{writeProblem(w,400,"Invalid playback options","");return opt,false}
+	if len(bytes.TrimSpace(raw))!=0{
+		dec:=json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err:=dec.Decode(&opt);err!=nil || dec.Decode(new(any))!=io.EOF{
+			writeProblem(w,400,"Invalid playback options","");return opt,false
+		}
+	}
+	switch opt.Mode{
+	case "direct_play":
+		if opt.MaxHeight!=0 || opt.MaxBitrate!=0{writeProblem(w,400,"Quality options require HLS","");return opt,false}
+	case "hls":
+		if opt.MaxHeight==0{opt.MaxHeight=720}
+		if opt.MaxBitrate==0{opt.MaxBitrate=map[int32]int64{360:800000,480:1500000,720:3000000,1080:6000000}[opt.MaxHeight]}
+		if opt.MaxHeight!=360 && opt.MaxHeight!=480 && opt.MaxHeight!=720 && opt.MaxHeight!=1080 || opt.MaxBitrate<500000 || opt.MaxBitrate>12000000{
+			writeProblem(w,400,"Unsupported HLS quality","");return opt,false
+		}
+	default:
+		writeProblem(w,400,"Unsupported playback mode","");return opt,false
+	}
+	return opt,true
+}
+
 func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	session,unlock,f,ok:=s.playbackFile(w,r)
+	if !ok{return}
+	opt,ok:=readPlaybackOptions(w,r)
 	if !ok{return}
 	release:=s.accessPermit(w,r)
 	if release==nil{return}
@@ -92,10 +129,20 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second)
 	defer cancel()
 	token,digest:=store.NewOpaqueToken()
-	result,err:=client.StartSession(ctx,&pb.StartSessionRequest{Path:f.Path,StreamingToken:token,Mode:pb.PlaybackMode_PLAYBACK_MODE_DIRECT_PLAY})
+	request:=&pb.StartSessionRequest{Path:f.Path,StreamingToken:token,Mode:pb.PlaybackMode_PLAYBACK_MODE_DIRECT_PLAY}
+	suffix:="/file"
+	if opt.Mode=="hls"{
+		request.Mode=pb.PlaybackMode_PLAYBACK_MODE_HLS_TRANSCODE
+		request.VideoCodec="h264"
+		request.AudioCodec="aac"
+		request.MaxHeight=opt.MaxHeight
+		request.MaxBitrateBps=opt.MaxBitrate
+		suffix="/index.m3u8"
+	}
+	result,err:=client.StartSession(ctx,request)
 	if err!=nil{writeProblem(w,503,"Playback engine unavailable","");return}
 	id:=result.GetSessionId()
-	if !streamID.MatchString(id) || result.GetPlaybackPath()!="/stream/"+id+"/file" {
+	if !streamID.MatchString(id) || result.GetPlaybackPath()!="/stream/"+id+suffix {
 		writeProblem(w,503,"Invalid engine response","");return
 	}
 	node,_:=DeviceID(r.Context())
@@ -105,7 +152,7 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	if s.playbacks==nil{s.playbacks=make(map[string]playbackGrant)}
 	s.playbacks[id]=playbackGrant{session:session,item:f.ItemID,file:f.ID,path:f.Path,node:node,digest:digest,unlockDigest:unlockDigest,expires:expires}
 	w.Header().Set("Cache-Control","no-store")
-	writeJSON(w,201,map[string]any{"session_id":id,"playback_path":result.GetPlaybackPath(),"streaming_token":token,"expires_at":expires,"mode":"direct_play"})
+	writeJSON(w,201,map[string]any{"session_id":id,"playback_path":result.GetPlaybackPath(),"streaming_token":token,"expires_at":expires,"mode":opt.Mode})
 }
 
 // authorizeStream is called by the Rust gateway before serving bytes.
