@@ -2,6 +2,12 @@ package main
 
 import (
 	"context"
+	"bytes"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -13,7 +19,6 @@ import (
 	"unicode"
 
 	"github.com/lartheca/server/server-go/internal/config"
-	"github.com/lartheca/server/server-go/internal/library"
 	"github.com/lartheca/server/server-go/internal/store"
 )
 
@@ -67,38 +72,46 @@ func libraryCommand(log *slog.Logger, args []string) error {
 		enc:=json.NewEncoder(os.Stdout)
 		enc.SetIndent("","  ")
 		return enc.Encode(items)
-	case "info", "scan":
-		if len(args)!=2{return errors.New("usage: lartheca library info|scan ID")}
-		// Local scans run offline to avoid racing the live API scanner.
-		if args[0]=="scan" {
-			if _,err:=os.Stat(cfg.APISocket); err==nil || !os.IsNotExist(err) {
-				return errors.New("stop the API service before running an offline scan")
-			}
-		}
+	case "scan", "enable", "disable":
+		if len(args)!=2{return errors.New("usage: lartheca library scan|enable|disable ID")}
+		return operatorLibraryRequest(ctx,cfg,args[0],args[1])
+	case "info":
+		if len(args)!=2{return errors.New("usage: lartheca library info ID")}
 		db,err:=openDatabase(ctx,cfg,log)
 		if err!=nil{return err}
 		defer db.Close()
 		items,err:=db.OperatorLibraries(ctx)
 		if err!=nil{return err}
 		for _,item:=range items {
-			if item.ID!=args[1]{continue}
-			if args[0]=="info"{return json.NewEncoder(os.Stdout).Encode(item)}
-			if !item.Enabled || item.Restricted || item.Universe!="video" || (item.MediaType!="movies" && item.MediaType!="series") || len(item.Paths)==0 {
-				return errors.New("library disabled or unsupported")
-			}
-			scanner:=library.Scanner{Store:db,Log:log}
-			report,err:=scanner.Scan(ctx,library.Library{ID:item.ID,Universe:item.Universe,MediaType:item.MediaType,Paths:item.Paths,MediaRoot:cfg.MediaDir})
-			if err!=nil{return err}
-			return json.NewEncoder(os.Stdout).Encode(map[string]int{"added":report.Added,"updated":report.Updated,"unchanged":report.Unchanged,"missing":report.Missing,"skipped":report.Skipped,"errors":len(report.FileErrors)})
+			if item.ID==args[1]{return json.NewEncoder(os.Stdout).Encode(item)}
 		}
 		return store.ErrLibraryNotFound
-	case "enable","disable":
-		if len(args)!=2{return errors.New("usage: lartheca library enable|disable ID")}
-		db,err:=openDatabase(ctx,cfg,log)
-		if err!=nil{return err}
-		defer db.Close()
-		return db.OperatorSetLibraryEnabled(ctx,args[1],args[0]=="enable")
 	default:
 		return errors.New("usage: lartheca library create|list|info|scan|enable|disable")
 	}
+}
+
+func operatorLibraryRequest(ctx context.Context,cfg config.Config, command,id string) error {
+	if id=="" || strings.ContainsAny(id,"/\\") {return errors.New("invalid library ID")}
+	transport:= &http.Transport{DialContext:func(ctx context.Context,network,addr string)(net.Conn,error){
+		return (&net.Dialer{}).DialContext(ctx,"unix",cfg.APISocket+".operator")
+	}}
+	defer transport.CloseIdleConnections()
+	client:=&http.Client{Transport:transport,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+	method,path,body:=http.MethodPost,"/libraries/"+url.PathEscape(id)+"/scan",[]byte(nil)
+	if command!="scan" {
+		method,path=http.MethodPut,"/libraries/"+url.PathEscape(id)+"/enabled"
+		body,_=json.Marshal(map[string]bool{"enabled":command=="enable"})
+	}
+	req,err:=http.NewRequestWithContext(ctx,method,"http://operator"+path,bytes.NewReader(body))
+	if err!=nil{return err}
+	req.Header.Set("Content-Type","application/json")
+	resp,err:=client.Do(req)
+	if err!=nil{return errors.New("local operator service unavailable; rebuild and start the server")}
+	defer resp.Body.Close()
+	data,err:=io.ReadAll(io.LimitReader(resp.Body,65536))
+	if err!=nil{return err}
+	if resp.StatusCode<200 || resp.StatusCode>=300{return fmt.Errorf("operator request failed (%d): %s",resp.StatusCode,data)}
+	if len(data)>0 {_,err=os.Stdout.Write(data)}
+	return err
 }
