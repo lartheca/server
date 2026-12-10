@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Opt-in administrator video uploads over binary chunks (512 KiB, up to 100 GiB per file), device/account ownership, SHA-256 verification and no-clobber publication. Upload state is process-local; server restart recovery, automatic indexing, disk quotas and scheduled cleanup remain pending. Keep media mounts read-only unless uploads are explicitly needed.
+
 - Grant-filtered local catalogue with paginated library items, media details, direct child traversal and indexed file availability; no storage paths exposed. Streaming authorization remains pending.
 
 - Bounded administrator-triggered movie/series scans and profile-authorized enabled library listing; scanner rejects symbolic links and separates movie from episode classification. Item listing and playback authorization remain pending.
