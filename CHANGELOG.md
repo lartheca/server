@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- First administrator bootstrap: startup rotates a 24-hour single-use setup ticket until an administrator exists; trusted setup endpoint hashes credentials and atomically creates the administrator, main profile and approved device while consuming the ticket. Setup ticket is deliberately logged for the local operator; keep it private. Tests cover rotation, rollback, concurrent setup and replay.
+
 - Argon2id password/PIN hashing with fixed-cost PHC validation, bounded concurrent authentication work and per-device cooldown. Device request/status and device-bound login/logout handlers are wired only to the trusted Unix API socket. HTTP integration tests added; bootstrap, account-level throttling and profile authorization remain pending.
 
 - Internal device approval and transactional revocation, with administrator and delegated approver scope checks. Revocation marks sessions revoked and removes profile unlocks. Main-profile authentication and request addressing are still required at the API boundary; dual-dialect tests added.
