@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -28,6 +29,7 @@ type mediaUpload struct {
 	Size      int64  `json:"size"`
 	Offset    int64  `json:"offset"`
 	State     string `json:"state"`
+	Indexed   bool   `json:"indexed"`
 	owner     string
 	device    string
 	root      string
@@ -187,6 +189,7 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	if u.State == "complete" {
 		if r.Method == http.MethodPost {
+			s.indexCompletedUpload(r.Context(), item, u)
 			writeJSON(w, 200, u)
 		} else {
 			writeProblem(w, 409, "Upload already complete", "")
@@ -293,5 +296,29 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 	_ = u.file.Close()
 	_ = os.Remove(u.temp)
 	u.file = nil
+	s.indexCompletedUpload(r.Context(), item, u)
 	writeJSON(w, 200, u)
+}
+
+func (s *Server) indexCompletedUpload(ctx context.Context, item store.ManagedLibrary, u *mediaUpload) {
+	if u.Indexed || u.State != "complete" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	scanner := library.Scanner{Store: s.store, Log: s.log}
+	_, err := scanner.Import(ctx, library.Library{
+		ID: item.ID, Universe: item.Universe, MediaType: item.MediaType,
+		Paths: item.Paths, MediaRoot: s.mediaRoot,
+	}, u.root, filepath.Join(u.root, u.Filename))
+	if err != nil {
+		if s.log != nil {
+			s.log.Warn("upload indexing pending", "upload", u.ID)
+		}
+		return
+	}
+	u.Indexed = true
+	if err := s.persistUpload(u); err != nil {
+		u.Indexed = false
+	}
 }
