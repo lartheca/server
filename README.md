@@ -53,9 +53,20 @@ The engine connects to the internet through iroh only (see [network calls](https
 
 `LARTHECA_IROH_RELAYS=off` turns off the relays and discovery: apps then connect only directly, so it needs `network_mode: host` (under bridge networking no app can use the server's tickets). `LARTHECA_IROH_RELAYS=https://relay.example.org` uses your own relays instead, without n0 discovery.
 
+## Experimental post-quantum transport
+
+This development branch uses AWS-LC and prefers the hybrid TLS 1.3 key
+exchange X25519MLKEM768. Classical fallback remains possible. Ed25519
+endpoint identities are not post-quantum signatures.
+
+A successful image build or health check does not prove which group was
+negotiated by a peer. Strict peer enforcement, direct and relayed
+handshake tests, resumption/early-data review and native client
+compatibility are release gates. See the [proposed ADR-0015](https://github.com/lartheca/docs/pull/3).
+
 ## Develop without Docker
 
-Requirements: Go 1.24+, Rust (stable), `protoc`.
+Requirements: Go 1.24+, Rust (see Dockerfile for pinned version), `protoc`, FFmpeg and CMake (AWS-LC).
 
 ```sh
 make run-engine   # terminal 1
