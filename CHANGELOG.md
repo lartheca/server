@@ -41,4 +41,6 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Changed
 
+- Alpha OpenAPI contract: replace unused JWT login and refresh routes with device-bound opaque sessions, first-admin setup, device requests and status, pairing redemption, profile listing and PIN unlock (ADR-0014). These routes are contract definitions only; handlers are not implemented yet.
+
 - Migrations moved to `migrations/sqlite/` (unchanged; existing databases re-apply nothing) next to the new `migrations/postgres/`. `LARTHECA_MIGRATIONS_DIR` still names the parent folder; a custom value must now contain the `sqlite/` (or `postgres/`) subfolder.
