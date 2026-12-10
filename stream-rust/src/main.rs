@@ -18,6 +18,7 @@ mod range;
 mod service;
 mod sessions;
 mod ticket;
+mod transcode;
 
 use std::io::Write;
 use std::path::Path;
