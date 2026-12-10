@@ -1,0 +1,91 @@
+package httpapi
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/lartheca/server/server-go/internal/auth"
+	"github.com/lartheca/server/server-go/internal/store"
+)
+
+func (s *Server) currentSession(w http.ResponseWriter, r *http.Request) (store.DeviceSession, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	node, _ := DeviceID(r.Context())
+	session, err := s.store.ResolveDeviceSession(r.Context(), node, bearer(r), time.Now())
+	if errors.Is(err, store.ErrSessionDenied) {
+		writeProblem(w, 401, "Authentication failed", "")
+		return session, false
+	}
+	if err != nil {
+		writeProblem(w, 500, "Session lookup failed", "")
+		return session, false
+	}
+	return session, true
+}
+
+func (s *Server) listProfiles(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.currentSession(w, r)
+	if !ok {
+		return
+	}
+	profiles, err := s.store.ListProfiles(r.Context(), session.UserID)
+	if err != nil {
+		writeProblem(w, 500, "Profile lookup failed", "")
+		return
+	}
+	writeJSON(w, 200, profiles)
+}
+
+func (s *Server) unlockProfile(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.currentSession(w, r)
+	if !ok {
+		return
+	}
+	release := s.accessPermit(w, r)
+	if release == nil {
+		return
+	}
+	defer release()
+	var in struct {
+		PIN string `json:"pin"`
+	}
+	if !decodeAccess(w, r, &in) {
+		return
+	}
+	if len(in.PIN) < 4 || len(in.PIN) > 12 {
+		writeProblem(w, 400, "Invalid PIN format", "")
+		return
+	}
+	for _, c := range in.PIN {
+		if c < '0' || c > '9' {
+			writeProblem(w, 400, "Invalid PIN format", "")
+			return
+		}
+	}
+	profileID := r.PathValue("profileId")
+	hash, err := s.store.ProfilePINHash(r.Context(), session.UserID, profileID)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeProblem(w, 404, "Profile not found", "")
+		return
+	}
+	if err != nil {
+		writeProblem(w, 500, "Profile lookup failed", "")
+		return
+	}
+	if hash == "" || !auth.VerifySecret(in.PIN, hash) {
+		writeProblem(w, 403, "Profile unlock denied", "")
+		return
+	}
+	token, expires, err := s.store.IssueProfileUnlock(r.Context(), session, profileID, hash, time.Now())
+	if errors.Is(err, store.ErrSessionDenied) {
+		writeProblem(w, 403, "Profile unlock denied", "")
+		return
+	}
+	if err != nil {
+		writeProblem(w, 500, "Profile unlock failed", "")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"unlock_token": token, "expires_at": expires})
+}
