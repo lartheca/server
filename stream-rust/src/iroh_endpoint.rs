@@ -4,6 +4,7 @@
 //! and address lookup it uses follow `LARTHECA_IROH_RELAYS`.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::sync::Arc;
 
 use anyhow::Context;
 use iroh::endpoint::presets;
@@ -29,6 +30,7 @@ pub async fn bind(cfg: &Config, key: SecretKey) -> anyhow::Result<Endpoint> {
     };
     let addr = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, cfg.iroh_port);
     builder
+        .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .secret_key(key)
         .alpns(vec![ALPN.to_vec()])
         .bind_addr(addr)
@@ -81,6 +83,15 @@ mod tests {
         let mut cfg = Config::from_lookup(|_| None).unwrap();
         cfg.relays = relays;
         cfg
+    }
+
+    #[test]
+    fn hybrid_key_exchange_is_preferred() {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        assert_eq!(
+            provider.kx_groups.first().map(|group| group.name()),
+            Some(rustls::NamedGroup::X25519MLKEM768)
+        );
     }
 
     #[test]

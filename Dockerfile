@@ -13,7 +13,7 @@ ARG S6_OVERLAY_VERSION=3.2.3.2
 FROM rust:${RUST_VERSION}-${DEBIAN_RELEASE} AS chef
 ARG CARGO_CHEF_VERSION
 RUN apt-get update \
- && apt-get install -y --no-install-recommends protobuf-compiler \
+ && apt-get install -y --no-install-recommends protobuf-compiler cmake \
  && rm -rf /var/lib/apt/lists/*
 RUN cargo install cargo-chef --locked --version ${CARGO_CHEF_VERSION}
 WORKDIR /src/stream-rust
