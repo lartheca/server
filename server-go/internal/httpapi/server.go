@@ -63,6 +63,9 @@ func (s *Server) DeviceHandler() http.Handler {
 	if s.store != nil {
 		mux.HandleFunc("POST /api/v1/admin/libraries/{libraryId}/scan", s.scanManagedLibrary)
 		mux.HandleFunc("GET /api/v1/libraries", s.listVisibleLibraries)
+		mux.HandleFunc("GET /api/v1/libraries/{libraryId}/items", s.catalogItems)
+		mux.HandleFunc("GET /api/v1/media/{itemId}", s.catalogItem)
+		mux.HandleFunc("GET /api/v1/media/{itemId}/children", s.catalogItems)
 		mux.HandleFunc("GET /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("POST /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("PUT /api/v1/admin/libraries/{libraryId}/enabled", s.setLibraryEnabled)
