@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -25,6 +26,7 @@ type Config struct {
 	APISocket     string
 	ConfigDir     string
 	MediaDir      string
+	UploadsEnabled bool
 	Database      Database
 	MigrationsDir string
 	ShutdownGrace time.Duration
@@ -53,7 +55,12 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	uploads, err := strconv.ParseBool(get("LARTHECA_UPLOADS_ENABLED", "false"))
+	if err != nil {
+		return Config{}, fmt.Errorf("LARTHECA_UPLOADS_ENABLED: invalid boolean")
+	}
 	return Config{
+		UploadsEnabled: uploads,
 		HTTPAddr:      get("LARTHECA_HTTP_ADDR", DefaultHTTPAddr),
 		EngineSocket:  get("LARTHECA_ENGINE_SOCKET", DefaultEngineSocket),
 		APISocket:     get("LARTHECA_API_SOCKET", DefaultAPISocket),
