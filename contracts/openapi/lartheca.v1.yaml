@@ -1123,6 +1123,10 @@ paths:
       operationId: listLibraryItems
       summary: List top-level items of a library
       parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
         - { $ref: "#/components/parameters/LibraryId" }
         - name: cursor
           in: query
@@ -1136,7 +1140,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MediaItemPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /media/{itemId}:
@@ -1145,6 +1151,10 @@ paths:
       operationId: getMediaItem
       summary: Get one media item
       parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
         - { $ref: "#/components/parameters/ItemId" }
       responses:
         "200":
@@ -1152,7 +1162,37 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MediaItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /media/{itemId}/children:
+    get:
+      tags: [media]
+      operationId: listMediaChildren
+      summary: List visible seasons, episodes or other direct children
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: A page of direct children
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaItemPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /media/{itemId}/progress:
@@ -1453,6 +1493,8 @@ components:
           type: object
           additionalProperties: { type: string }
         progress: { $ref: "#/components/schemas/Progress" }
+        available: { type: boolean, description: At least one indexed file is not marked missing }
+        can_play: { type: boolean, description: Account has play permission and a non-missing file is indexed; playback itself requires separate authorization }
 
     MediaItemPage:
       type: object
