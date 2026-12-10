@@ -187,7 +187,7 @@ paths:
       tags: [profiles]
       operationId: unlockProfile
       summary: Unlock a protected profile in the current session
-      description: Requires profile ownership and a valid PIN. The short-lived unlock is bound to the current device, account session and profile. Attempts are rate limited.
+      description: Requires profile ownership and a valid PIN for protected profiles, or an empty PIN for PIN-free profiles. The short-lived unlock is bound to the current device, account session and profile. Attempts are rate limited.
       parameters:
         - name: profileId
           in: path
