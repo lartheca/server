@@ -30,6 +30,7 @@ type Server struct {
 	libraryMu sync.Mutex
 	uploadEnabled bool
 	uploads map[string]*mediaUpload
+	uploadJournal string
 }
 
 func New(e engine.Checker, log *slog.Logger) *Server {
