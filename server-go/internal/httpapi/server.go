@@ -71,6 +71,7 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("PUT /api/v1/profiles/{profileId}", s.updateSecondaryProfile)
 		mux.HandleFunc("DELETE /api/v1/profiles/{profileId}", s.deleteSecondaryProfile)
 		mux.HandleFunc("GET /api/v1/accounts", s.listAccounts)
+		mux.HandleFunc("PUT /api/v1/accounts/{accountId}", s.updateAccount)
 		mux.HandleFunc("GET /api/v1/devices", s.listDevices)
 		mux.HandleFunc("POST /api/v1/devices/{deviceId}/approve", s.approveDevice)
 		mux.HandleFunc("POST /api/v1/devices/{deviceId}/revoke", s.revokeDevice)
