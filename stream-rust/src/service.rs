@@ -110,12 +110,20 @@ impl EngineService for Engine {
         let id = match mode {
             Mode::DirectPlay => self.sessions.open(req.streaming_token, path, mode).await,
             Mode::Hls => {
-                if req.start_position_ms != 0 || !matches!(req.video_codec.as_str(), "" | "h264")
+                if req.start_position_ms != 0 || !matches!(req.video_codec.as_str(), "" | "h264" | "copy")
                     || !matches!(req.audio_codec.as_str(), "" | "aac") {
                     return Err(Status::invalid_argument("unsupported HLS options"));
                 }
+                let copy_video = req.video_codec == "copy";
+                if copy_video {
+                    let info = probe::probe(&self.cfg.ffprobe, &path).await.map_err(probe_status)?;
+                    let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
+                    if !first.is_some_and(|s| s.codec == "h264" && !s.hdr) {
+                        return Err(Status::failed_precondition("Direct Stream requires compatible SDR H.264 video"));
+                    }
+                }
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path,
-                    req.max_height, req.max_bitrate_bps).await
+                    req.max_height, req.max_bitrate_bps, copy_video).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
                 self.sessions.open_hls(req.streaming_token, path, job).await
             }
