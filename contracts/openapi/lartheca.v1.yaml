@@ -284,6 +284,37 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /profiles/{profileId}:
+    patch:
+      tags: [profiles]
+      operationId: updateProfileAvatar
+      summary: Change the avatar of a profile belonging to the current account
+      description: Requires an unlocked main profile. Built-in avatar identifiers only in this initial version. No remote URLs or arbitrary file paths.
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [avatar]
+              properties:
+                avatar: { type: string, enum: [default, cat, dog, rabbit, bird, robot, fox, bear, owl, panda, astronaut, dinosaur] }
+      responses:
+        "204": { description: Avatar updated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /profiles/{profileId}/unlock:
     post:
       tags: [profiles]
@@ -772,6 +803,7 @@ components:
       type: object
       required: [id, name, is_main, pin_required]
       properties:
+        avatar: { type: [string, "null"] }
         id: { type: string }
         name: { type: string }
         is_main: { type: boolean }
