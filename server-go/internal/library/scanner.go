@@ -15,6 +15,8 @@ import (
 type Library struct {
 	ID       string
 	Universe string // "video", "music", ...
+	MediaType string // movies or series; empty preserves legacy scanner callers
+	MediaRoot string // canonical configured root for managed scans
 	Paths    []string
 }
 
@@ -77,7 +79,7 @@ type Scanner struct {
 // NAS must not look like a deleted library.
 func (s *Scanner) Scan(ctx context.Context, lib Library) (Report, error) {
 	var rep Report
-	if lib.Universe != "video" {
+	if lib.Universe != "video" || (lib.MediaType != "" && lib.MediaType != "movies" && lib.MediaType != "series") {
 		return rep, ErrUnsupportedUniverse
 	}
 	now := time.Now
@@ -99,7 +101,7 @@ func (s *Scanner) Scan(ctx context.Context, lib Library) (Report, error) {
 	var unreadable []string
 
 	for _, root := range lib.Paths {
-		if err := checkRoot(root); err != nil {
+		if err := checkManagedRoot(lib, root); err != nil {
 			log.Warn("library root unavailable, skipping", "library", lib.ID, "root", root, "err", err)
 			rep.FileErrors = append(rep.FileErrors, err)
 			unreadable = append(unreadable, root)
@@ -123,12 +125,32 @@ func (s *Scanner) Scan(ctx context.Context, lib Library) (Report, error) {
 				}
 				return nil
 			}
-			if !d.Type().IsRegular() && d.Type()&fs.ModeSymlink == 0 {
+			if !d.Type().IsRegular() {
 				return nil
 			}
 			if IgnoreFile(d.Name()) || !IsVideo(d.Name()) {
 				rep.Skipped++
 				return nil
+			}
+			if lib.MediaType == "series" {
+				rel, err := filepath.Rel(root, path)
+				if err != nil {
+					return err
+				}
+				if _, ok := ParseEpisode(rel); !ok {
+					rep.Skipped++
+					return nil
+				}
+			}
+			if lib.MediaType == "movies" {
+				rel, err := filepath.Rel(root, path)
+				if err != nil {
+					return err
+				}
+				if _, ok := ParseEpisode(rel); ok {
+					rep.Skipped++
+					return nil
+				}
 			}
 			seen[path] = true
 			if err := s.indexFile(ctx, lib, root, path, known, &rep); err != nil {
@@ -162,7 +184,14 @@ func (s *Scanner) Scan(ctx context.Context, lib Library) (Report, error) {
 }
 
 func (s *Scanner) indexFile(ctx context.Context, lib Library, root, path string, known map[string]FileRecord, rep *Report) error {
-	st, err := os.Stat(path) // follows symlinks
+	canonical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	if canonical != path || !underAny(canonical, []string{root}) {
+		return errors.New("library: file path is not confined")
+	}
+	st, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
@@ -188,7 +217,7 @@ func (s *Scanner) indexFile(ctx context.Context, lib Library, root, path string,
 		return err
 	}
 	var itemID string
-	if ep, ok := ParseEpisode(rel); ok {
+	if ep, ok := ParseEpisode(rel); ok && lib.MediaType != "movies" {
 		itemID, err = s.Store.EnsureEpisode(ctx, lib.ID, ep)
 	} else {
 		itemID, err = s.Store.EnsureMovie(ctx, lib.ID, ParseMovie(rel))
@@ -201,6 +230,23 @@ func (s *Scanner) indexFile(ctx context.Context, lib Library, root, path string,
 	}
 	rep.Added++
 	return nil
+}
+
+func checkManagedRoot(lib Library, root string) error {
+	if lib.MediaRoot != "" {
+		base, err := filepath.EvalSymlinks(lib.MediaRoot)
+		if err != nil {
+			return err
+		}
+		canonical, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return err
+		}
+		if canonical != root || canonical == base || !underAny(canonical, []string{base}) {
+			return errors.New("library: root is not confined")
+		}
+	}
+	return checkRoot(root)
 }
 
 func checkRoot(root string) error {
