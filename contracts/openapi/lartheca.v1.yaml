@@ -348,6 +348,47 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /accounts:
+    get:
+      tags: [accounts]
+      operationId: listManagedAccounts
+      summary: List accounts for a server administrator
+      description: Requires an active administrator session and unlocked main profile. Returns at most 100 accounts per page, sorted by identifier. Never returns credential material.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - name: after
+          in: query
+          schema: { type: string, maxLength: 36 }
+      responses:
+        "200":
+          description: Account page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts, next_cursor]
+                properties:
+                  next_cursor: { type: [string, "null"] }
+                  accounts:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, email, display_name, is_admin, can_approve_devices, status, profile_count]
+                      properties:
+                        id: { type: string }
+                        email: { type: string }
+                        display_name: { type: string }
+                        is_admin: { type: boolean }
+                        can_approve_devices: { type: boolean }
+                        status: { type: string, enum: [active, disabled, expired] }
+                        profile_count: { type: integer, minimum: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /devices:
     get:
       tags: [devices]
