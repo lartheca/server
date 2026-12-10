@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Versioned server appearance document, dual-dialect migration, authenticated retrieval and administrator-only publication with optimistic concurrency. Asset references remain disabled until asset storage is implemented.
+
 - Administrator-issued pairing tickets and invitations, with bounded lifetime and use counts, engine ticket encoding, and atomic redemption. Pairing may lock a device to an existing account; invitations create an ordinary account and main profile with an account-locked device. Revoked devices cannot redeem tickets. Dual-dialect persistence tests added.
 
 - Account-scoped profile listing and session-bound profile unlocks (maximum 15 minutes), including PIN-free profile selection. Device administration endpoints require a main-profile unlock header and administrator or delegated permissions. Full bootstrap-to-device-revocation HTTP integration test added; account-level throttling and concurrent authorization hardening remain pending.
