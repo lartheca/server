@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Grant-filtered local catalogue with paginated library items, media details, direct child traversal and indexed file availability; no storage paths exposed. Streaming authorization remains pending.
+
 - Bounded administrator-triggered movie/series scans and profile-authorized enabled library listing; scanner rejects symbolic links and separates movie from episode classification. Item listing and playback authorization remain pending.
 
 - Administrator library registration with canonical local roots, non-destructive activation and explicit creator grants. Dual-dialect migration 0005. Catalog access, scanning and playback integration remain pending.
