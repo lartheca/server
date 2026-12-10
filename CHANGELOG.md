@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Opaque token primitives: 256-bit CSPRNG tokens, canonical unpadded base64url encoding and SHA-256 storage digests. Tests cover generation and malformed input; no session or ticket issuance endpoint yet.
+
 - Internal pending-device registration and lookup by authenticated iroh NodeID. Repeated registration preserves existing metadata and approval/revocation state; dual-dialect tests cover invalid identities and revoked devices. Approval and authorization are not implemented yet.
 
 - Internal account persistence: transactional creation of an account and its main profile, case-insensitive email lookup without credential hashes, and cross-dialect regression tests. No authentication handlers or password hashing yet.
