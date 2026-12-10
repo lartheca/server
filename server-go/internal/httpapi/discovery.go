@@ -23,6 +23,8 @@ type discoveryItem struct {
 	Date       string  `json:"date"`
 	Rating     float64 `json:"rating"`
 	CanRequest bool    `json:"can_request"`
+	PosterID string `json:"poster_id,omitempty"`
+	BackdropID string `json:"backdrop_id,omitempty"`
 }
 
 type tmdbResult struct {
@@ -37,6 +39,8 @@ type tmdbResult struct {
 		ReleaseDate  string  `json:"release_date"`
 		FirstAirDate string  `json:"first_air_date"`
 		VoteAverage  float64 `json:"vote_average"`
+		PosterPath string `json:"poster_path"`
+		BackdropPath string `json:"backdrop_path"`
 	} `json:"results"`
 }
 
@@ -145,7 +149,9 @@ func (s *Server) discoverMedia(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		items = append(items, discoveryItem{ID: item.ID, Kind: kind, Title: title,
-			Overview: item.Overview, Date: date, Rating: item.VoteAverage})
+			Overview: item.Overview, Date: date, Rating: item.VoteAverage,
+			PosterID: registerArtwork(item.PosterPath, "w342", session.ID, unlock[0]),
+			BackdropID: registerArtwork(item.BackdropPath, "w780", session.ID, unlock[0])})
 	}
 	// Recheck authorization after the external request, before releasing data.
 	if _, _, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now()); err != nil {
