@@ -89,6 +89,57 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /admin/libraries/{libraryId}:
+    put:
+      tags: [libraries]
+      operationId: updateManagedLibrary
+      summary: Rename a library and append server folders
+      description: Requires an unlocked administrator main profile. Existing paths and media type are retained; all paths must be canonical directories under the media root.
+      parameters:
+        - { $ref: "#/components/parameters/LibraryId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, paths]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                paths:
+                  type: array
+                  minItems: 1
+                  maxItems: 16
+                  uniqueItems: true
+                  items: { type: string, maxLength: 1024 }
+      responses:
+        "204": { description: Library configuration updated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [libraries]
+      operationId: deleteEmptyManagedLibrary
+      summary: Remove an empty disabled library from the catalogue
+      description: Administrator only. Never removes physical files. Populated, enabled, restricted and legacy libraries cannot be deleted by this endpoint.
+      parameters:
+        - { $ref: "#/components/parameters/LibraryId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Empty library configuration removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /admin/libraries/{libraryId}/scan:
     post:
       tags: [libraries]
