@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Live local operator scan and activation commands over a separate permission-0600 Unix socket; shares the API library operation lock and is not exposed through iroh or TCP.
+
 - Local operator CLI for creating, listing, enabling and disabling libraries with explicit administrator ownership. Requires trusted container shell access; not exposed over HTTP. Scan remains an authenticated API operation.
 
 - Private upload journal under the configuration volume; synced offsets and restart recovery of partial uploads, including recovery after publication before completion is recorded. Automatic indexing and scheduled expiry cleanup remain pending.
