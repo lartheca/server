@@ -89,6 +89,8 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("GET /api/v1/devices/status", s.deviceStatus)
 		mux.HandleFunc("POST /api/v1/session", s.createSession)
 		mux.HandleFunc("DELETE /api/v1/session", s.deleteSession)
+		mux.HandleFunc("GET /api/v1/account/sessions", s.listOwnSessions)
+		mux.HandleFunc("DELETE /api/v1/account/sessions/{sessionId}", s.revokeOwnSession)
 	}
 	return RequireDevice(mux)
 }
