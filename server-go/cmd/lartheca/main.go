@@ -56,6 +56,7 @@ func run(log *slog.Logger) error {
 	}
 	api.EnableVault(v)
 	api.EnableMediaRoot(cfg.MediaDir)
+	api.EnableUploads(cfg.UploadsEnabled)
 	// Clients reach the API through the engine's iroh gateway, on the Unix
 	// socket. The TCP port serves the local health check only.
 	apiLn, err := listenUnix(cfg.APISocket)
