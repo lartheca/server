@@ -68,7 +68,7 @@ paths:
       tags: [media]
       operationId: startDirectPlayback
       summary: Start a device-bound video playback session
-      description: Direct Stream copies compatible H.264 video into HLS and converts the first audio track to AAC if needed. Quality options apply only to HLS transcoding.
+      description: Direct Stream copies compatible H.264 video into HLS and converts the first audio track to AAC if needed. Auto requires explicit player capabilities and returns the selected concrete mode. Quality options apply to HLS or auto.
       security: [{ bearerAuth: [] }]
       parameters:
         - { $ref: "#/components/parameters/ItemId" }
@@ -84,7 +84,18 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                mode: { type: string, enum: [direct_play, direct_stream, hls], default: direct_play }
+                mode: { type: string, enum: [direct_play, direct_stream, hls, auto], default: direct_play }
+                capabilities:
+                  type: object
+                  additionalProperties: false
+                  required: [containers, video_codecs, audio_codecs, hls, hdr, max_height]
+                  properties:
+                    containers: { type: array, maxItems: 32, items: { type: string, maxLength: 32 } }
+                    video_codecs: { type: array, maxItems: 32, items: { type: string, maxLength: 32 } }
+                    audio_codecs: { type: array, maxItems: 32, items: { type: string, maxLength: 32 } }
+                    hls: { type: boolean }
+                    hdr: { type: boolean }
+                    max_height: { type: integer, minimum: 360, maximum: 4320 }
                 max_height: { type: integer, enum: [360, 480, 720, 1080] }
                 max_bitrate_bps: { type: integer, minimum: 500000, maximum: 12000000 }
       responses:
