@@ -19,10 +19,20 @@ type PlaybackFile struct {
 func (s *Store) PlaybackFileFor(ctx context.Context, session DeviceSession, unlock, itemID, fileID string, now time.Time) (PlaybackFile,error) {
 	digest,err:=OpaqueTokenDigest(unlock)
 	if err!=nil{return PlaybackFile{},ErrSessionDenied}
-	return s.PlaybackFileForDigest(ctx,session,digest,itemID,fileID,now)
+	return s.playbackFileForDigest(ctx,session,digest,itemID,fileID,now,now)
 }
 
-func (s *Store) PlaybackFileForDigest(ctx context.Context, session DeviceSession, digest,itemID,fileID string, now time.Time) (PlaybackFile,error) {
+// PlaybackFileForGrant is only for a server-issued, bounded playback grant.
+// The original unlock must still exist and must have been valid at issuance.
+// Account, device, session, profile age and library rights are checked at now.
+func (s *Store) PlaybackFileForGrant(ctx context.Context, session DeviceSession, digest,itemID,fileID string, issued,now time.Time) (PlaybackFile,error) {
+	if issued.After(now) || !now.Before(issued.Add(4*time.Hour)) || fileID=="" {
+		return PlaybackFile{},ErrSessionDenied
+	}
+	return s.playbackFileForDigest(ctx,session,digest,itemID,fileID,issued,now)
+}
+
+func (s *Store) playbackFileForDigest(ctx context.Context, session DeviceSession, digest,itemID,fileID string, unlockAt,now time.Time) (PlaybackFile,error) {
 	var f PlaybackFile
 	q:=`SELECT f.id,i.id,l.id,f.path,f.size_bytes
 	FROM media_files f JOIN media_items i ON i.id=f.media_item_id
@@ -30,7 +40,7 @@ func (s *Store) PlaybackFileForDigest(ctx context.Context, session DeviceSession
 	WHERE g.user_id=? AND g.can_play=? AND l.enabled=? AND l.is_restricted=?
 	AND l.universe='video' AND ((l.media_type='movies' AND i.kind='movie') OR (l.media_type='series' AND i.kind='episode'))
 	AND f.missing_since IS NULL AND i.id=? AND `+catalogProfileGuard
-	args:=[]any{session.UserID,true,true,false,itemID,digest,session.ID,session.UserID,timeArg(now),timeArg(now),timeArg(now)}
+	args:=[]any{session.UserID,true,true,false,itemID,digest,session.ID,session.UserID,timeArg(unlockAt),timeArg(now),timeArg(now)}
 	if fileID!="" {q+=" AND f.id=?";args=append(args,fileID)}
 	q+=" ORDER BY f.id LIMIT 1"
 	err:=s.db.QueryRowContext(ctx,s.q(q),args...).Scan(&f.ID,&f.ItemID,&f.LibraryID,&f.Path,&f.Size)
