@@ -19,6 +19,7 @@ type uploadRecord struct {
 	Size      int64     `json:"size"`
 	Offset    int64     `json:"offset"`
 	State     string    `json:"state"`
+	Indexed   bool      `json:"indexed"`
 	Owner     string    `json:"owner"`
 	Device    string    `json:"device"`
 	Root      string    `json:"root"`
@@ -62,7 +63,7 @@ func (s *Server) persistUpload(u *mediaUpload) error {
 		return errors.New("upload journal unavailable")
 	}
 	r := uploadRecord{ID: u.ID, LibraryID: u.LibraryID, Filename: u.Filename,
-		Size: u.Size, Offset: u.Offset, State: u.State, Owner: u.owner,
+		Size: u.Size, Offset: u.Offset, State: u.State, Indexed: u.Indexed, Owner: u.owner,
 		Device: u.device, Root: u.root, Digest: u.digest, Temp: u.temp, Touched: u.touched}
 	f, err := os.CreateTemp(s.uploadJournal, ".record-")
 	if err != nil {
@@ -108,7 +109,7 @@ func (s *Server) recoverUpload(id string) error {
 		return errors.New("invalid upload journal")
 	}
 	u := &mediaUpload{ID: id, LibraryID: r.LibraryID, Filename: r.Filename,
-		Size: r.Size, Offset: r.Offset, State: r.State, owner: r.Owner,
+		Size: r.Size, Offset: r.Offset, State: r.State, Indexed: r.Indexed, owner: r.Owner,
 		device: r.Device, root: r.Root, digest: r.Digest, temp: r.Temp, touched: r.Touched}
 	if r.State == "pending" {
 		if len(s.uploads) >= maxPendingUploads {
