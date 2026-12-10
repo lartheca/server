@@ -15,6 +15,7 @@ import (
 
 	"github.com/lartheca/server/server-go/internal/config"
 	"github.com/lartheca/server/server-go/internal/engine"
+	"github.com/lartheca/server/server-go/internal/vault"
 	"github.com/lartheca/server/server-go/internal/httpapi"
 )
 
@@ -49,6 +50,11 @@ func run(log *slog.Logger) error {
 	if err := api.EnableAccess(db); err != nil {
 		return err
 	}
+	v, err := vault.Open(cfg.ConfigDir)
+	if err != nil {
+		return fmt.Errorf("open provider vault: %w", err)
+	}
+	api.EnableVault(v)
 	// Clients reach the API through the engine's iroh gateway, on the Unix
 	// socket. The TCP port serves the local health check only.
 	apiLn, err := listenUnix(cfg.APISocket)
