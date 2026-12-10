@@ -94,7 +94,7 @@ func TestOpenDatabaseLogsKindOnly(t *testing.T) {
 	}
 	defer st.Close()
 	line := logs.String()
-	if !strings.Contains(line, `database="sqlite `+path+`"`) || !strings.Contains(line, "migrations_applied=[0001_init]") {
+	if !strings.Contains(line, `database="sqlite `+path+`"`) || !strings.Contains(line, `migrations_applied="[0001_init 0002_access]"`) {
 		t.Fatalf("log line %q", line)
 	}
 }
