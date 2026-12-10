@@ -1,0 +1,97 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+type Profile struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	IsMain      bool   `json:"is_main"`
+	PINRequired bool   `json:"pin_required"`
+	MaxAge      *int   `json:"max_age"`
+}
+
+func (s *Store) ListProfiles(ctx context.Context, userID string) ([]Profile, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id, name, is_main, pin_hash IS NOT NULL, max_age FROM profiles WHERE user_id = ? ORDER BY position, id`), userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]Profile, 0)
+	for rows.Next() {
+		var p Profile
+		if err := rows.Scan(&p.ID, &p.Name, &p.IsMain, &p.PINRequired, &p.MaxAge); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ProfilePINHash returns a credential only for a profile owned by the account.
+func (s *Store) ProfilePINHash(ctx context.Context, userID, profileID string) (string, error) {
+	var hash string
+	err := s.db.QueryRowContext(ctx, s.q(`SELECT COALESCE(pin_hash, '') FROM profiles WHERE user_id = ? AND id = ?`), userID, profileID).Scan(&hash)
+	return hash, err
+}
+
+// IssueProfileUnlock requires prior PIN verification by the caller.
+func (s *Store) IssueProfileUnlock(ctx context.Context, session DeviceSession, profileID, verifiedHash string, now time.Time) (string, time.Time, error) {
+	expires := now.Add(15 * time.Minute).UTC().Truncate(time.Millisecond)
+	if session.ExpiresAt.Before(expires) {
+		expires = session.ExpiresAt
+	}
+	if !expires.After(now) || verifiedHash == "" {
+		return "", time.Time{}, ErrSessionDenied
+	}
+	token, digest := NewOpaqueToken()
+	r, err := s.db.ExecContext(ctx, s.q(`
+		INSERT INTO profile_unlocks(id, session_id, user_id, profile_id, token_hash, expires_at)
+		SELECT ?, x.id, x.user_id, p.id, ?, ?
+		FROM device_sessions x JOIN profiles p ON p.user_id = x.user_id
+		JOIN devices d ON d.id = x.device_id JOIN users u ON u.id = x.user_id
+		WHERE x.id = ? AND x.user_id = ? AND p.id = ? AND p.pin_hash = ?
+		  AND x.revoked_at IS NULL AND x.expires_at > ?
+		  AND d.status = 'approved' AND (d.locked_user_id IS NULL OR d.locked_user_id = u.id)
+		  AND u.disabled_at IS NULL AND (u.expires_at IS NULL OR u.expires_at > ?)
+	`), NewID(), digest, timeArg(expires), session.ID, session.UserID, profileID, verifiedHash, timeArg(now), timeArg(now))
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	if n != 1 {
+		return "", time.Time{}, ErrSessionDenied
+	}
+	return token, expires, nil
+}
+
+// ResolveMainUnlock validates an unlock against the current session and an
+// eligible main profile. Account permissions are checked again by mutations.
+func (s *Store) ResolveMainUnlock(ctx context.Context, session DeviceSession, token string, now time.Time) error {
+	digest, err := OpaqueTokenDigest(token)
+	if err != nil {
+		return ErrSessionDenied
+	}
+	var id string
+	err = s.db.QueryRowContext(ctx, s.q(`
+		SELECT p.id FROM profile_unlocks k JOIN profiles p ON p.id = k.profile_id AND p.user_id = k.user_id
+		JOIN device_sessions x ON x.id = k.session_id AND x.user_id = k.user_id
+		JOIN devices d ON d.id = x.device_id JOIN users u ON u.id = x.user_id
+		WHERE k.token_hash = ? AND k.session_id = ? AND k.user_id = ?
+		  AND k.expires_at > ? AND p.is_main = ? AND p.pin_hash IS NOT NULL
+		  AND x.revoked_at IS NULL AND x.expires_at > ?
+		  AND d.status = 'approved' AND (d.locked_user_id IS NULL OR d.locked_user_id = u.id)
+		  AND u.disabled_at IS NULL AND (u.expires_at IS NULL OR u.expires_at > ?)
+	`), digest, session.ID, session.UserID, timeArg(now), true, timeArg(now), timeArg(now)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrSessionDenied
+	}
+	return err
+}
