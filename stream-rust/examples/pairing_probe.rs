@@ -17,7 +17,9 @@ mod ticket;
 async fn main() {
     if run().await.is_err() {
         // A transport/parser error may contain sensitive input; do not print it.
-        eprintln!("Pairing probe failed: check ticket, server reachability and transport settings.");
+        eprintln!(
+            "Pairing probe failed: check ticket, server reachability and transport settings."
+        );
         std::process::exit(1);
     }
 }
@@ -40,8 +42,10 @@ async fn run() -> anyhow::Result<()> {
     let result = tokio::time::timeout(Duration::from_secs(30), async {
         let conn = endpoint.connect(addr, b"lartheca/1").await?;
         let (mut send, mut recv) = conn.open_bi().await?;
-        send.write_all(b"GET /api/v1/health HTTP/1.1\r\nHost: lartheca\r\nConnection: close\r\n\r\n")
-            .await?;
+        send.write_all(
+            b"GET /api/v1/health HTTP/1.1\r\nHost: lartheca\r\nConnection: close\r\n\r\n",
+        )
+        .await?;
         send.finish()?;
         let response = recv.read_to_end(64 * 1024).await?;
         let response = std::str::from_utf8(&response)?;
