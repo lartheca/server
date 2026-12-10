@@ -47,6 +47,74 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /admin/libraries:
+    get:
+      tags: [libraries]
+      operationId: listManagedLibraries
+      summary: List library configuration (administrator main profile only)
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Managed library configuration
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ManagedLibrary" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [libraries]
+      operationId: createManagedLibrary
+      summary: Register a local library under the configured media root
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LibraryConfiguration" }
+      responses:
+        "201":
+          description: Library registered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManagedLibrary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/libraries/{libraryId}/enabled:
+    put:
+      tags: [libraries]
+      operationId: setLibraryEnabled
+      summary: Enable or disable a library without deleting files
+      parameters:
+        - { $ref: "#/components/parameters/LibraryId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "204": { description: Activation updated }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /account/password:
     put:
       tags: [accounts]
@@ -1131,6 +1199,30 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
 
   schemas:
+    LibraryConfiguration:
+      type: object
+      additionalProperties: false
+      required: [name, media_type, paths, enabled]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        media_type: { type: string, enum: [movies, series, music, books, comics, manga, audiobooks] }
+        paths:
+          type: array
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          items: { type: string, maxLength: 1024 }
+        enabled: { type: boolean }
+    ManagedLibrary:
+      allOf:
+        - $ref: "#/components/schemas/Library"
+        - type: object
+          required: [media_type, paths, enabled]
+          properties:
+            media_type: { type: string }
+            paths: { type: array, items: { type: string } }
+            enabled: { type: boolean }
+
     Appearance:
       type: object
       additionalProperties: false
