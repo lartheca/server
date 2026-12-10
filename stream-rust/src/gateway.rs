@@ -161,6 +161,12 @@ impl Gateway {
         // Removes every value, whatever the case the client wrote it in.
         req.headers_mut().remove(DEVICE_HEADER);
         if req.uri().path().starts_with("/stream/") {
+            if !self.authorize_media(&req, device).await {
+                return Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Body::empty())
+                    .unwrap();
+            }
             return match self.media.call(req).await {
                 Ok(resp) => resp,
                 Err(never) => match never {},
@@ -174,6 +180,39 @@ impl Gateway {
                 api_unavailable()
             }
         }
+    }
+
+    // Ask Go before every media request. No API response body is exposed.
+    async fn authorize_media(&self, req: &Request<Incoming>, device: HeaderValue) -> bool {
+        let path = req.uri().path();
+        let Some(id) = path.strip_prefix("/stream/").and_then(|p| p.strip_suffix("/file")) else {
+            return false;
+        };
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return false;
+        }
+        let mut uri = format!("/internal/playback/{id}/authorize");
+        if let Some(q) = req.uri().query() {
+            uri.push('?');
+            uri.push_str(q);
+        }
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(HOST, API_HOST)
+            .header(DEVICE_HEADER, device);
+        for value in req.headers().get_all(axum::http::header::AUTHORIZATION) {
+            builder = builder.header(axum::http::header::AUTHORIZATION, value);
+        }
+        let Ok(check) = builder.body(Body::empty()) else { return false; };
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            let socket = UnixStream::connect(&self.api_socket).await?;
+            let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
+            tokio::spawn(async move { let _ = conn.await; });
+            let response = sender.send_request(check).await?;
+            Ok::<bool, anyhow::Error>(response.status() == StatusCode::NO_CONTENT)
+        }).await;
+        matches!(result, Ok(Ok(true)))
     }
 
     /// Sends `req` to server-go on a fresh connection to its socket. Bodies
