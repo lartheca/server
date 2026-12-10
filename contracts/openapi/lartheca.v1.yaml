@@ -284,6 +284,41 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+    post:
+      tags: [profiles]
+      operationId: createSecondaryProfile
+      summary: Create a secondary profile in the current account
+      description: Requires an unlocked main profile. Each account is limited to 10 profiles including its main profile. The account identifier is derived exclusively from the session.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                avatar: { type: string, enum: [default, cat, dog, rabbit, bird, robot, fox, bear, owl, panda, astronaut, dinosaur], default: default }
+                pin: { type: string, pattern: '^([0-9]{4,12})?$', writeOnly: true }
+                max_age: { type: [integer, "null"], minimum: 0, maximum: 21 }
+      responses:
+        "201":
+          description: Secondary profile created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Profile" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /profiles/{profileId}:
     patch:
       tags: [profiles]
