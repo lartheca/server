@@ -59,6 +59,7 @@ func (s *Server) DeviceHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	if s.store != nil {
 		mux.HandleFunc("GET /api/v1/discovery", s.discoverMedia)
+		mux.HandleFunc("GET /api/v1/discovery/{kind}/{tmdbId}", s.discoveryDetails)
 		mux.HandleFunc("GET /api/v1/discovery/artwork/{artworkId}", s.getDiscoveryArtwork)
 		mux.HandleFunc("POST /api/v1/providers/{providerId}/test", s.testProviderCredential)
 		mux.HandleFunc("GET /api/v1/providers/{providerId}/credential", s.providerCredential)
