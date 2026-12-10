@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,8 +68,8 @@ func TestMovedInitMigrationIsNotReapplied(t *testing.T) {
 	}
 	defer s.Close()
 	applied, err := s.Migrate(ctx, migrationsDir())
-	if err != nil || len(applied) != 1 || applied[0] != "0002_access" {
-		t.Fatalf("applied=%v err=%v, want only 0002_access", applied, err)
+	if err != nil || !slices.Equal(applied, []string{"0002_access", "0003_appearance", "0004_appearance_assets"}) {
+		t.Fatalf("applied=%v err=%v, want migrations 0002 through 0004", applied, err)
 	}
 	applied, err = s.Migrate(ctx, migrationsDir())
 	if err != nil || len(applied) != 0 {
