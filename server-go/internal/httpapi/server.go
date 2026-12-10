@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/lartheca/server/server-go/internal/auth"
@@ -26,6 +27,7 @@ type Server struct {
 	dummyHash string
 	vault     *vault.Vault
 	mediaRoot string
+	libraryMu sync.Mutex
 }
 
 func New(e engine.Checker, log *slog.Logger) *Server {
@@ -59,6 +61,8 @@ func (s *Server) DeviceHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	if s.store != nil {
+		mux.HandleFunc("POST /api/v1/admin/libraries/{libraryId}/scan", s.scanManagedLibrary)
+		mux.HandleFunc("GET /api/v1/libraries", s.listVisibleLibraries)
 		mux.HandleFunc("GET /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("POST /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("PUT /api/v1/admin/libraries/{libraryId}/enabled", s.setLibraryEnabled)
