@@ -82,6 +82,7 @@ type playbackOptions struct {
 	Mode string `json:"mode"`
 	MaxHeight int32 `json:"max_height"`
 	MaxBitrate int64 `json:"max_bitrate_bps"`
+	Capabilities *playerCapabilities `json:"capabilities"`
 }
 
 func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,bool){
@@ -95,7 +96,12 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 			writeProblem(w,400,"Invalid playback options","");return opt,false
 		}
 	}
+	if opt.Mode!="auto" && opt.Capabilities!=nil{writeProblem(w,400,"Capabilities require auto mode","");return opt,false}
 	switch opt.Mode{
+	case "auto":
+		if !opt.Capabilities.valid() || (opt.MaxHeight!=0 && opt.MaxHeight!=360 && opt.MaxHeight!=480 && opt.MaxHeight!=720 && opt.MaxHeight!=1080) || (opt.MaxBitrate!=0 && (opt.MaxBitrate<500000 || opt.MaxBitrate>12000000)){
+			writeProblem(w,400,"Invalid automatic playback capabilities","");return opt,false
+		}
 	case "direct_play", "direct_stream":
 		if opt.MaxHeight!=0 || opt.MaxBitrate!=0{writeProblem(w,400,"Quality options require HLS","");return opt,false}
 	case "hls":
@@ -130,6 +136,15 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	defer closeConn()
 	ctx,cancel:=context.WithTimeout(r.Context(),40*time.Second)
 	defer cancel()
+	if opt.Mode=="auto"{
+		info,err:=client.Probe(ctx,&pb.ProbeRequest{Path:f.Path})
+		if err!=nil{writeProblem(w,503,"Media probe unavailable","");return}
+		health,err:=client.Health(ctx,&pb.HealthRequest{})
+		processing:=err==nil && health.GetTranscodingEnabled() && health.GetFfmpegAvailable()
+		var compatible bool
+		opt,compatible=choosePlayback(opt,info,processing)
+		if !compatible{writeProblem(w,422,"No compatible playback mode","");return}
+	}
 	token,digest:=store.NewOpaqueToken()
 	request:=&pb.StartSessionRequest{Path:f.Path,StreamingToken:token,Mode:pb.PlaybackMode_PLAYBACK_MODE_DIRECT_PLAY}
 	suffix:="/file"
