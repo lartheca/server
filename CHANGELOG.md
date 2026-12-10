@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Internal pending-device registration and lookup by authenticated iroh NodeID. Repeated registration preserves existing metadata and approval/revocation state; dual-dialect tests cover invalid identities and revoked devices. Approval and authorization are not implemented yet.
+
 - Internal account persistence: transactional creation of an account and its main profile, case-insensitive email lookup without credential hashes, and cross-dialect regression tests. No authentication handlers or password hashing yet.
 
 - Migration `0002_access` for SQLite and PostgreSQL: profiles, devices, device-bound sessions, profile unlocks, tickets and profile progress (ADR-0014). Legacy progress and refresh-token tables are retained pending explicit cleanup; no authentication handlers yet.
