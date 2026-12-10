@@ -639,6 +639,7 @@ components:
         welcome_message: { type: string, maxLength: 240 }
         logo_asset: { type: [string, "null"], pattern: '^[a-f0-9]{64}$' }
         background_asset: { type: [string, "null"], pattern: '^[a-f0-9]{64}$' }
+        default_language: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
         visual_style: { type: string, enum: [cinema, liquid_glass, glassmorphism, neumorphism, flat, material, brutalist, minimal, retro, editorial, cyberpunk, skeuomorphic] }
         logo_width: { type: number, minimum: 32, maximum: 160 }
         logo_height: { type: number, minimum: 20, maximum: 56 }
