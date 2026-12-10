@@ -79,6 +79,55 @@ paths:
         "429": { description: Artwork retrieval busy }
         "503": { description: Artwork unavailable }
 
+  /discovery/{kind}/{tmdbId}:
+    get:
+      tags: [media]
+      operationId: getDiscoveryDetails
+      summary: Retrieve details and credits for a discovered title
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string, enum: [movie, series] }
+        - name: tmdbId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: language
+          in: query
+          schema: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Localized metadata, bounded credits and recommendations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [title, overview, cast, crew, similar, recommendations]
+                properties:
+                  title: { type: string }
+                  overview: { type: string }
+                  original_title: { type: string }
+                  tagline: { type: string }
+                  runtime: { type: integer }
+                  genres: { type: array, items: { type: string } }
+                  studios: { type: array, items: { type: string } }
+                  collection: { type: string }
+                  cast: { type: array, items: { type: object, additionalProperties: true } }
+                  crew: { type: array, items: { type: object, additionalProperties: true } }
+                  similar: { type: array, items: { type: object, additionalProperties: true } }
+                  recommendations: { type: array, items: { type: object, additionalProperties: true } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { description: Discovery busy }
+        "503": { description: Provider unavailable }
+
   /discovery:
     get:
       tags: [media]
