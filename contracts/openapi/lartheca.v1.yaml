@@ -47,6 +47,38 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /discovery/artwork/{artworkId}:
+    get:
+      tags: [media]
+      operationId: getDiscoveryArtwork
+      summary: Retrieve a bounded poster or backdrop previously returned by discovery
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: artworkId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Server-proxied JPEG or PNG artwork
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, media_type]
+                properties:
+                  data: { type: string, contentEncoding: base64 }
+                  media_type: { type: string, enum: [image/jpeg, image/png] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Artwork reference expired or unknown }
+        "429": { description: Artwork retrieval busy }
+        "503": { description: Artwork unavailable }
+
   /discovery:
     get:
       tags: [media]
@@ -93,6 +125,8 @@ paths:
                         date: { type: string }
                         rating: { type: number }
                         can_request: { type: boolean, const: false }
+                        poster_id: { type: string, pattern: '^[a-f0-9]{64}$' }
+                        backdrop_id: { type: string, pattern: '^[a-f0-9]{64}$' }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
