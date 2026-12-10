@@ -9,7 +9,7 @@ import (
 
 // Account contains identity metadata, never credential hashes.
 type Account struct {
-	ID, Email, DisplayName string
+	ID, Email, DisplayName     string
 	IsAdmin, CanApproveDevices bool
 }
 
