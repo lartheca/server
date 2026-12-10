@@ -28,6 +28,8 @@ type Server struct {
 	vault     *vault.Vault
 	mediaRoot string
 	libraryMu sync.Mutex
+	uploadEnabled bool
+	uploads map[string]*mediaUpload
 }
 
 func New(e engine.Checker, log *slog.Logger) *Server {
@@ -61,6 +63,11 @@ func (s *Server) DeviceHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	if s.store != nil {
+		mux.HandleFunc("POST /api/v1/admin/libraries/{libraryId}/uploads", s.createMediaUpload)
+		mux.HandleFunc("GET /api/v1/admin/uploads/{uploadId}", s.mediaUpload)
+		mux.HandleFunc("DELETE /api/v1/admin/uploads/{uploadId}", s.mediaUpload)
+		mux.HandleFunc("PUT /api/v1/admin/uploads/{uploadId}/chunks", s.mediaUpload)
+		mux.HandleFunc("POST /api/v1/admin/uploads/{uploadId}/complete", s.mediaUpload)
 		mux.HandleFunc("POST /api/v1/admin/libraries/{libraryId}/scan", s.scanManagedLibrary)
 		mux.HandleFunc("GET /api/v1/libraries", s.listVisibleLibraries)
 		mux.HandleFunc("GET /api/v1/libraries/{libraryId}/items", s.catalogItems)
