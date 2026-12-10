@@ -9,6 +9,8 @@ import (
 func TestPlaybackOptions(t *testing.T) {
 	cases:=[]struct{body,mode string;height int32;bitrate int64;ok bool}{
 		{"","direct_play",0,0,true},
+		{`{"mode":"direct_stream"}`,"direct_stream",0,0,true},
+		{`{"mode":"direct_stream","max_height":720}`,"",0,0,false},
 		{`{"mode":"hls"}`,"hls",720,3000000,true},
 		{`{"mode":"hls","max_height":1080}`,"hls",1080,6000000,true},
 		{`{"mode":"hls","max_height":480,"max_bitrate_bps":1000000}`,"hls",480,1000000,true},
