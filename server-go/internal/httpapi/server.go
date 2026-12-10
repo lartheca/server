@@ -31,6 +31,8 @@ type Server struct {
 	uploadEnabled bool
 	uploads map[string]*mediaUpload
 	uploadJournal string
+	playbackMu sync.Mutex
+	playbacks map[string]playbackGrant
 }
 
 func New(e engine.Checker, log *slog.Logger) *Server {
@@ -73,6 +75,10 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("GET /api/v1/libraries", s.listVisibleLibraries)
 		mux.HandleFunc("GET /api/v1/libraries/{libraryId}/items", s.catalogItems)
 		mux.HandleFunc("GET /api/v1/media/{itemId}", s.catalogItem)
+		mux.HandleFunc("GET /api/v1/media/{itemId}/probe", s.probeVideo)
+		mux.HandleFunc("POST /api/v1/media/{itemId}/playback", s.startPlayback)
+		mux.HandleFunc("DELETE /api/v1/playback/{streamId}", s.stopPlayback)
+		mux.HandleFunc("GET /internal/playback/{streamId}/authorize", s.authorizeStream)
 		mux.HandleFunc("GET /api/v1/media/{itemId}/children", s.catalogItems)
 		mux.HandleFunc("GET /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("POST /api/v1/admin/libraries", s.managedLibraries)
