@@ -1,0 +1,139 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/subtle"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	"github.com/lartheca/server/server-go/internal/engine"
+	pb "github.com/lartheca/server/server-go/internal/gen/enginev1"
+	"github.com/lartheca/server/server-go/internal/store"
+)
+
+var streamID = regexp.MustCompile("^[a-f0-9]{32}$")
+
+type playbackGrant struct {
+	session store.DeviceSession
+	item, file, path, node, digest, unlockDigest string
+	expires time.Time
+}
+
+func (s *Server) playbackFile(w http.ResponseWriter,r *http.Request)(store.DeviceSession,string,store.PlaybackFile,bool){
+	session,ok:=s.currentSession(w,r)
+	if !ok{return session,"",store.PlaybackFile{},false}
+	values:=r.Header.Values("X-Lartheca-Profile-Unlock")
+	if len(values)!=1{writeProblem(w,403,"Profile unlock required","");return session,"",store.PlaybackFile{},false}
+	f,err:=s.store.PlaybackFileFor(r.Context(),session,values[0],r.PathValue("itemId"),"",time.Now())
+	if err!=nil{catalogError(w,err);return session,"",f,false}
+	if !s.playbackPathValid(f){writeProblem(w,404,"Media unavailable","");return session,"",f,false}
+	return session,values[0],f,true
+}
+
+func (s *Server) playbackPathValid(f store.PlaybackFile) bool {
+	if _,err:=canonicalLibraryPaths(s.mediaRoot,f.Roots);err!=nil{return false}
+	p,err:=filepath.EvalSymlinks(f.Path)
+	if err!=nil || p!=f.Path{return false}
+	info,err:=os.Lstat(p)
+	return err==nil && info.Mode().IsRegular() && info.Size()==f.Size
+}
+
+func (s *Server) engineClient()(pb.EngineServiceClient,func(),error){
+	p,ok:=s.engine.(engine.Prober)
+	if !ok{return nil,func(){},store.ErrLibraryInvalid}
+	conn,err:=engine.Dial(p.Socket)
+	if err!=nil{return nil,func(){},err}
+	return pb.NewEngineServiceClient(conn),func(){_ = conn.Close()},nil
+}
+
+func (s *Server) probeVideo(w http.ResponseWriter,r *http.Request){
+	_,_,f,ok:=s.playbackFile(w,r)
+	if !ok{return}
+	release:=s.accessPermit(w,r)
+	if release==nil{return}
+	defer release()
+	client,closeConn,err:=s.engineClient()
+	if err!=nil{writeProblem(w,503,"Media engine unavailable","");return}
+	defer closeConn()
+	ctx,cancel:=context.WithTimeout(r.Context(),30*time.Second)
+	defer cancel()
+	result,err:=client.Probe(ctx,&pb.ProbeRequest{Path:f.Path})
+	if err!=nil{writeProblem(w,503,"Media probe unavailable","");return}
+	w.Header().Set("Cache-Control","no-store")
+	writeJSON(w,200,result)
+}
+
+func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
+	session,unlock,f,ok:=s.playbackFile(w,r)
+	if !ok{return}
+	release:=s.accessPermit(w,r)
+	if release==nil{return}
+	defer release()
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	now:=time.Now()
+	for id,g:=range s.playbacks{if !now.Before(g.expires){delete(s.playbacks,id)}}
+	if len(s.playbacks)>=128{writeProblem(w,503,"Playback capacity reached","");return}
+	client,closeConn,err:=s.engineClient()
+	if err!=nil{writeProblem(w,503,"Media engine unavailable","");return}
+	defer closeConn()
+	ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second)
+	defer cancel()
+	token,digest:=store.NewOpaqueToken()
+	result,err:=client.StartSession(ctx,&pb.StartSessionRequest{Path:f.Path,StreamingToken:token,Mode:pb.PlaybackMode_PLAYBACK_MODE_DIRECT_PLAY})
+	if err!=nil{writeProblem(w,503,"Playback engine unavailable","");return}
+	id:=result.GetSessionId()
+	if !streamID.MatchString(id) || result.GetPlaybackPath()!="/stream/"+id+"/file" {
+		writeProblem(w,503,"Invalid engine response","");return
+	}
+	node,_:=DeviceID(r.Context())
+	unlockDigest,_:=store.OpaqueTokenDigest(unlock)
+	expires:=now.Add(4*time.Hour)
+	if session.ExpiresAt.Before(expires){expires=session.ExpiresAt}
+	if s.playbacks==nil{s.playbacks=make(map[string]playbackGrant)}
+	s.playbacks[id]=playbackGrant{session:session,item:f.ItemID,file:f.ID,path:f.Path,node:node,digest:digest,unlockDigest:unlockDigest,expires:expires}
+	w.Header().Set("Cache-Control","no-store")
+	writeJSON(w,201,map[string]any{"session_id":id,"playback_path":result.GetPlaybackPath(),"streaming_token":token,"expires_at":expires,"mode":"direct_play"})
+}
+
+// authorizeStream is called by the Rust gateway before serving bytes.
+// It is fail-closed and uses the authenticated peer, never a caller-provided identity.
+func (s *Server) authorizeStream(w http.ResponseWriter,r *http.Request){
+	id:=r.PathValue("streamId")
+	node,_:=DeviceID(r.Context())
+	token:=bearer(r)
+	if q:=r.URL.Query().Get("token");q!=""{token=q}
+	digest,err:=store.OpaqueTokenDigest(token)
+	s.playbackMu.Lock()
+	g,ok:=s.playbacks[id]
+	s.playbackMu.Unlock()
+	if err!=nil || !ok || node!=g.node || subtle.ConstantTimeCompare([]byte(digest),[]byte(g.digest))!=1 || !time.Now().Before(g.expires){
+		writeProblem(w,404,"Playback unavailable","");return
+	}
+	f,err:=s.store.PlaybackFileForDigest(r.Context(),g.session,g.unlockDigest,g.item,g.file,time.Now())
+	if err!=nil || f.Path!=g.path || !s.playbackPathValid(f){writeProblem(w,404,"Playback unavailable","");return}
+	w.Header().Set("Cache-Control","no-store")
+	w.WriteHeader(204)
+}
+
+func (s *Server) stopPlayback(w http.ResponseWriter,r *http.Request){
+	session,ok:=s.currentSession(w,r)
+	if !ok{return}
+	id:=r.PathValue("streamId")
+	node,_:=DeviceID(r.Context())
+	s.playbackMu.Lock()
+	g,ok:=s.playbacks[id]
+	if !ok || g.session.ID!=session.ID || g.node!=node{s.playbackMu.Unlock();writeProblem(w,404,"Playback unavailable","");return}
+	delete(s.playbacks,id)
+	s.playbackMu.Unlock()
+	if client,closeConn,err:=s.engineClient();err==nil{
+		defer closeConn()
+		ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second)
+		defer cancel()
+		_,_=client.StopSession(ctx,&pb.StopSessionRequest{SessionId:id})
+	}
+	w.WriteHeader(204)
+}
