@@ -21,7 +21,8 @@ func TestValidateAppearance(t *testing.T) {
 		{"color", `{"schema_version":1,"revision":0,"name":"Cinema","primary":"red"}`, false},
 		{"navigation", `{"schema_version":1,"revision":0,"name":"Cinema","navigation":"floating"}`, false},
 		{"duplicate universe", `{"schema_version":1,"revision":0,"name":"Cinema","universe_order":["movies","movies"]}`, false},
-		{"asset unavailable", `{"schema_version":1,"revision":0,"name":"Cinema","logo_asset":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, false},
+		{"asset identifier", `{"schema_version":1,"revision":0,"name":"Cinema","logo_asset":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, true},
+		{"invalid asset identifier", `{"schema_version":1,"revision":0,"name":"Cinema","logo_asset":"https://example.com/logo.png"}`, false},
 		{"null asset", `{"schema_version":1,"revision":0,"name":"Cinema","logo_asset":null}`, true},
 		{"boolean type", `{"schema_version":1,"revision":0,"name":"Cinema","show_hero":"true"}`, false},
 	}
