@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Administrator-issued pairing tickets and invitations, with bounded lifetime and use counts, engine ticket encoding, and atomic redemption. Pairing may lock a device to an existing account; invitations create an ordinary account and main profile with an account-locked device. Revoked devices cannot redeem tickets. Dual-dialect persistence tests added.
+
 - Account-scoped profile listing and session-bound profile unlocks (maximum 15 minutes), including PIN-free profile selection. Device administration endpoints require a main-profile unlock header and administrator or delegated permissions. Full bootstrap-to-device-revocation HTTP integration test added; account-level throttling and concurrent authorization hardening remain pending.
 
 - First administrator bootstrap: startup rotates a 24-hour single-use setup ticket until an administrator exists; trusted setup endpoint hashes credentials and atomically creates the administrator, main profile and approved device while consuming the ticket. Setup ticket is deliberately logged for the local operator; keep it private. Tests cover rotation, rollback, concurrent setup and replay.
