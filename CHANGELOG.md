@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Internal device approval and transactional revocation, with administrator and delegated approver scope checks. Revocation marks sessions revoked and removes profile unlocks. Main-profile authentication and request addressing are still required at the API boundary; dual-dialect tests added.
+
 - Internal device-bound session issuance, lookup and logout: opaque token digests only, approved-device and locked-account checks, expiry and disabled-account checks on every resolution. Credential verification and public handlers remain to be implemented; dual-dialect regression tests added.
 
 - Opaque token primitives: 256-bit CSPRNG tokens, canonical unpadded base64url encoding and SHA-256 storage digests. Tests cover generation and malformed input; no session or ticket issuance endpoint yet.
