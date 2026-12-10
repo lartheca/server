@@ -13,16 +13,19 @@ import (
 	"unicode"
 
 	"github.com/lartheca/server/server-go/internal/config"
+	"github.com/lartheca/server/server-go/internal/library"
 	"github.com/lartheca/server/server-go/internal/store"
 )
 
 func libraryCommand(log *slog.Logger, args []string) error {
 	if len(args)==0 {
-		return errors.New("usage: lartheca library create|list|enable|disable")
+		return errors.New("usage: lartheca library create|list|info|scan|enable|disable")
 	}
 	cfg,err:=config.FromEnv()
 	if err!=nil{return err}
-	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
+	timeout := 30*time.Second
+	if args[0] == "scan" { timeout = 30*time.Minute }
+	ctx,cancel:=context.WithTimeout(context.Background(),timeout)
 	defer cancel()
 	switch args[0] {
 	case "create":
@@ -64,6 +67,31 @@ func libraryCommand(log *slog.Logger, args []string) error {
 		enc:=json.NewEncoder(os.Stdout)
 		enc.SetIndent("","  ")
 		return enc.Encode(items)
+	case "info", "scan":
+		if len(args)!=2{return errors.New("usage: lartheca library info|scan ID")}
+		// Local scans run offline to avoid racing the live API scanner.
+		if args[0]=="scan" {
+			if _,err:=os.Stat(cfg.APISocket); err==nil || !os.IsNotExist(err) {
+				return errors.New("stop the API service before running an offline scan")
+			}
+		}
+		db,err:=openDatabase(ctx,cfg,log)
+		if err!=nil{return err}
+		defer db.Close()
+		items,err:=db.OperatorLibraries(ctx)
+		if err!=nil{return err}
+		for _,item:=range items {
+			if item.ID!=args[1]{continue}
+			if args[0]=="info"{return json.NewEncoder(os.Stdout).Encode(item)}
+			if !item.Enabled || item.Restricted || item.Universe!="video" || (item.MediaType!="movies" && item.MediaType!="series") || len(item.Paths)==0 {
+				return errors.New("library disabled or unsupported")
+			}
+			scanner:=library.Scanner{Store:db,Log:log}
+			report,err:=scanner.Scan(ctx,library.Library{ID:item.ID,Universe:item.Universe,MediaType:item.MediaType,Paths:item.Paths,MediaRoot:cfg.MediaDir})
+			if err!=nil{return err}
+			return json.NewEncoder(os.Stdout).Encode(map[string]int{"added":report.Added,"updated":report.Updated,"unchanged":report.Unchanged,"missing":report.Missing,"skipped":report.Skipped,"errors":len(report.FileErrors)})
+		}
+		return store.ErrLibraryNotFound
 	case "enable","disable":
 		if len(args)!=2{return errors.New("usage: lartheca library enable|disable ID")}
 		db,err:=openDatabase(ctx,cfg,log)
@@ -71,6 +99,6 @@ func libraryCommand(log *slog.Logger, args []string) error {
 		defer db.Close()
 		return db.OperatorSetLibraryEnabled(ctx,args[1],args[0]=="enable")
 	default:
-		return errors.New("usage: lartheca library create|list|enable|disable")
+		return errors.New("usage: lartheca library create|list|info|scan|enable|disable")
 	}
 }
