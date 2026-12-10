@@ -31,6 +31,10 @@ tags:
     description: Device registration and approval
   - name: session
     description: Device-bound account sessions
+  - name: profiles
+    description: Account profiles and profile unlocks
+  - name: tickets
+    description: Device pairing and invitation tickets
   - name: libraries
     description: Libraries visible to the current user
   - name: media
@@ -159,6 +163,86 @@ paths:
         "204": { description: Session revoked }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+
+  /profiles:
+    get:
+      tags: [profiles]
+      operationId: listProfiles
+      summary: List profiles belonging to the current account
+      responses:
+        "200":
+          description: Account profiles
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Profile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /profiles/{profileId}/unlock:
+    post:
+      tags: [profiles]
+      operationId: unlockProfile
+      summary: Unlock a protected profile in the current session
+      description: Requires profile ownership and a valid PIN. The short-lived unlock is bound to the current device, account session and profile. Attempts are rate limited.
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin]
+              properties:
+                pin: { type: string, maxLength: 12, writeOnly: true }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Profile unlocked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfileUnlock" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /tickets/redeem:
+    post:
+      tags: [tickets]
+      operationId: redeemDeviceTicket
+      summary: Redeem a device pairing token
+      description: Requires authenticated iroh transport and a valid device-purpose token. Approval and token consumption are atomic. A revoked device cannot use this endpoint to bypass revocation.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, device_name, platform]
+              properties:
+                token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+                device_name: { type: string, minLength: 1, maxLength: 128 }
+                platform: { type: string, minLength: 1, maxLength: 64 }
+                shared: { type: boolean, default: false }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Device approved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
   /libraries:
     get:
@@ -307,70 +391,7 @@ components:
         email: { type: string, format: email, maxLength: 254 }
         password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
         profile_name: { type: string, minLength: 1, maxLength: 128 }
-        pin: { type: string, pattern: '^[0-9]{4,12}    Universe:
-      type: string
-      enum: [video, music, reading, audiobook, adult]
-
-    Library:
-      type: object
-      required: [id, name, universe, is_restricted]
-      properties:
-        id: { type: string }
-        name: { type: string }
-        universe: { $ref: "#/components/schemas/Universe" }
-        is_restricted: { type: boolean }
-
-    MediaKind:
-      type: string
-      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
-
-    MediaItem:
-      type: object
-      required: [id, library_id, kind, title]
-      properties:
-        id: { type: string }
-        library_id: { type: string }
-        parent_id: { type: [string, "null"] }
-        kind: { $ref: "#/components/schemas/MediaKind" }
-        title: { type: string }
-        original_title: { type: [string, "null"] }
-        year: { type: [integer, "null"] }
-        index_number: { type: [integer, "null"] }
-        parent_index: { type: [integer, "null"] }
-        overview: { type: [string, "null"] }
-        external_ids:
-          type: object
-          additionalProperties: { type: string }
-        progress: { $ref: "#/components/schemas/Progress" }
-
-    MediaItemPage:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          items: { $ref: "#/components/schemas/MediaItem" }
-        next_cursor: { type: [string, "null"] }
-
-    Progress:
-      type: object
-      required: [position, completed]
-      properties:
-        position:
-          type: integer
-          minimum: 0
-          description: Milliseconds for timed media, page number for reading.
-        completed: { type: boolean }
-
-    Problem:
-      description: RFC 9457 problem details
-      type: object
-      properties:
-        type: { type: string }
-        title: { type: string }
-        status: { type: integer }
-        detail: { type: string }
-, writeOnly: true }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
         device_name: { type: string, minLength: 1, maxLength: 128 }
         platform: { type: string, minLength: 1, maxLength: 64 }
         shared: { type: boolean, default: false }
@@ -388,6 +409,25 @@ components:
       required: [session_token, expires_at]
       properties:
         session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
         expires_at: { type: string, format: date-time }
       additionalProperties: false
 
