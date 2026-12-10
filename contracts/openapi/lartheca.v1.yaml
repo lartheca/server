@@ -45,6 +45,46 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /appearance:
+    get:
+      tags: [system]
+      operationId: getAppearance
+      summary: Retrieve the current server appearance
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Current appearance configuration
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Appearance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [system]
+      operationId: updateAppearance
+      summary: Publish server appearance
+      description: Requires server administrator privileges and an unlocked main profile. Revision must match the current revision. Clients render declarative settings only.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Appearance" }
+      responses:
+        "200":
+          description: Published appearance with incremented revision
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Appearance" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
   /health:
     get:
       tags: [system]
@@ -525,6 +565,1284 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
 
   schemas:
+    Appearance:
+      type: object
+      additionalProperties: false
+      required: [schema_version, revision, name]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        revision: { type: integer, minimum: 0 }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        tagline: { type: string, maxLength: 160 }
+        welcome_message: { type: string, maxLength: 240 }
+        logo_asset: { type: [string, "null"], pattern: '^[a-f0-9]{64}    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+        background_asset: { type: [string, "null"], pattern: '^[a-f0-9]{64}    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+        theme_mode: { type: string, enum: [system, light, dark] }
+        font_family: { type: string, enum: [system, sans, serif, rounded, mono] }
+        text_scale: { type: number, minimum: 0.9, maximum: 1.3 }
+        font_weight: { type: string, enum: [regular, medium, bold] }
+        navigation: { type: string, enum: [top, bottom, left, adaptive] }
+        navigation_mobile: { type: string, enum: [top, bottom, adaptive] }
+        navigation_tv: { type: string, enum: [top, left, adaptive] }
+        navigation_labels: { type: boolean }
+        button_shape: { type: string, enum: [square, rounded, pill] }
+        button_style: { type: string, enum: [filled, outlined, tonal] }
+        button_size: { type: string, enum: [compact, normal, large] }
+        avatar_shape: { type: string, enum: [square, rounded, circle] }
+        avatar_size: { type: string, enum: [small, medium, large] }
+        home_layout: { type: string, enum: [cinema, compact, universes] }
+        hero_height: { type: string, enum: [small, medium, large] }
+        poster_shape: { type: string, enum: [square, rounded] }
+        poster_density: { type: string, enum: [compact, normal, spacious] }
+        catalog_layout: { type: string, enum: [grid, list] }
+        details_layout: { type: string, enum: [immersive, compact] }
+        player_controls: { type: string, enum: [minimal, standard, extended] }
+        motion: { type: string, enum: [none, subtle, full] }
+        show_hero: { type: boolean }
+        show_titles: { type: boolean }
+        show_progress: { type: boolean }
+        show_badges: { type: boolean }
+        primary: { type: string, pattern: '^#[0-9A-Fa-f]{6}    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+        secondary: { type: string, pattern: '^#[0-9A-Fa-f]{6}    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+        accent: { type: string, pattern: '^#[0-9A-Fa-f]{6}    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+        background: { type: string, pattern: '^#[0-9A-Fa-f]{6}    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+        surface: { type: string, pattern: '^#[0-9A-Fa-f]{6}    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+        text: { type: string, pattern: '^#[0-9A-Fa-f]{6}    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+        universe_order:
+          type: array
+          uniqueItems: true
+          maxItems: 7
+          items: { type: string, enum: [home, movies, series, music, books, comics, audiobooks] }
+        home_sections:
+          type: array
+          uniqueItems: true
+          maxItems: 6
+          items: { type: string, enum: [continue, recent, favorites, recommendations, collections, universes] }
+
     Health:
       type: object
       required: [status, version, engine]
