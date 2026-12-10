@@ -26,6 +26,9 @@ func (s *Server) currentSession(w http.ResponseWriter, r *http.Request) (store.D
 		writeProblem(w, 500, "Session lookup failed", "")
 		return session, false
 	}
+	if err := s.store.RecordDeviceActivity(r.Context(), session, time.Now()); err != nil {
+		s.log.Warn("device activity update failed")
+	}
 	return session, true
 }
 
