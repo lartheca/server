@@ -47,6 +47,36 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /providers/{providerId}/test:
+    post:
+      tags: [system]
+      operationId: testProviderCredential
+      summary: Test the stored provider credential without exposing it
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema: { type: string, enum: [tmdb, fanart] }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Live connection test result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [valid, invalid, unavailable, rate_limited, not_configured] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown provider }
+        "429": { description: Too many simultaneous tests }
+
   /providers/{providerId}/credential:
     parameters:
       - name: providerId
