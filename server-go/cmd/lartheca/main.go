@@ -82,11 +82,18 @@ func run(log *slog.Logger) error {
 		_ = apiLn.Close() // also removes the socket file
 		return fmt.Errorf("listen on %s: %w", cfg.HTTPAddr, err)
 	}
+	operatorLn, err := listenUnix(cfg.APISocket + ".operator")
+	if err != nil {
+		_ = apiLn.Close()
+		_ = healthLn.Close()
+		return err
+	}
 	servers := []*http.Server{
 		{Handler: api.PublicHandler(), ReadHeaderTimeout: 10 * time.Second},
 		{Handler: api.DeviceHandler(), ReadHeaderTimeout: 10 * time.Second},
+		{Handler: api.OperatorHandler(), ReadHeaderTimeout: 10 * time.Second},
 	}
-	listeners := []net.Listener{healthLn, apiLn}
+	listeners := []net.Listener{healthLn, apiLn, operatorLn}
 
 	errCh := make(chan error, len(servers))
 	log.Info("api listening", "addr", cfg.HTTPAddr, "socket", cfg.APISocket, "version", httpapi.Version)
