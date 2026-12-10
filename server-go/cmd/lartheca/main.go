@@ -42,6 +42,9 @@ func run(log *slog.Logger) error {
 	defer db.Close()
 
 	api := httpapi.New(engine.Prober{Socket: cfg.EngineSocket}, log)
+	if err := api.EnableAccess(db); err != nil {
+		return err
+	}
 	// Clients reach the API through the engine's iroh gateway, on the Unix
 	// socket. The TCP port serves the local health check only.
 	apiLn, err := listenUnix(cfg.APISocket)
