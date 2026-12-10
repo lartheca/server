@@ -11,6 +11,7 @@ import (
 
 	"github.com/lartheca/server/server-go/internal/auth"
 	"github.com/lartheca/server/server-go/internal/engine"
+	"github.com/lartheca/server/server-go/internal/vault"
 	"github.com/lartheca/server/server-go/internal/store"
 )
 
@@ -23,6 +24,7 @@ type Server struct {
 	store     *store.Store
 	limiter   *auth.Limiter
 	dummyHash string
+	vault     *vault.Vault
 }
 
 func New(e engine.Checker, log *slog.Logger) *Server {
@@ -56,6 +58,9 @@ func (s *Server) DeviceHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	if s.store != nil {
+		mux.HandleFunc("GET /api/v1/providers/{providerId}/credential", s.providerCredential)
+		mux.HandleFunc("PUT /api/v1/providers/{providerId}/credential", s.providerCredential)
+		mux.HandleFunc("DELETE /api/v1/providers/{providerId}/credential", s.providerCredential)
 		mux.HandleFunc("POST /api/v1/appearance/assets", s.uploadAppearanceAsset)
 		mux.HandleFunc("GET /api/v1/appearance/assets/{assetId}", s.getAppearanceAsset)
 		mux.HandleFunc("GET /api/v1/appearance", s.getAppearance)
