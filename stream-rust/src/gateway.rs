@@ -172,6 +172,9 @@ impl Gateway {
                 Err(never) => match never {},
             };
         }
+        if req.uri().path().starts_with("/internal/") {
+            return Response::builder().status(StatusCode::NOT_FOUND).body(Body::empty()).unwrap();
+        }
         req.headers_mut().insert(DEVICE_HEADER, device);
         match self.forward(req).await {
             Ok(resp) => resp.map(Body::new),
@@ -201,7 +204,7 @@ impl Gateway {
             .uri(uri)
             .header(HOST, API_HOST)
             .header(DEVICE_HEADER, device);
-        for value in req.headers().get_all(axum::http::header::AUTHORIZATION) {
+        for value in req.headers().get_all(axum::http::header::AUTHORIZATION).iter() {
             builder = builder.header(axum::http::header::AUTHORIZATION, value);
         }
         let Ok(check) = builder.body(Body::empty()) else { return false; };
@@ -294,7 +297,7 @@ mod tests {
         bodies: Arc<Mutex<Vec<Vec<u8>>>>,
     }
 
-    async fn echo(State(api): State<FakeApi>, req: Request) -> Vec<u8> {
+    async fn echo(State(api): State<FakeApi>, req: Request) -> Response<Body> {
         let (parts, body) = req.into_parts();
         let body: Bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         let seen = Seen {
@@ -307,7 +310,10 @@ mod tests {
         };
         api.seen.lock().unwrap().push(seen.clone());
         api.bodies.lock().unwrap().push(body.to_vec());
-        serde_json::to_vec(&seen).unwrap()
+        if seen.path.starts_with("/internal/playback/") {
+            return Response::builder().status(StatusCode::NO_CONTENT).body(Body::empty()).unwrap();
+        }
+        Response::new(Body::from(serde_json::to_vec(&seen).unwrap()))
     }
 
     fn values(headers: &HeaderMap, name: &str) -> Vec<String> {
@@ -623,7 +629,10 @@ mod tests {
         .unwrap();
         assert_eq!(resp.status, 206);
         assert_eq!(resp.body, &data[..1024]);
-        assert!(api.seen.lock().unwrap().is_empty());
+        let seen = api.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].path, format!("/internal/playback/{id}/authorize"));
+        assert_eq!(seen[0].devices, vec![h.client.id().to_string()]);
         h.shutdown().await;
     }
 
@@ -631,6 +640,7 @@ mod tests {
     async fn seek_stops_stream_and_next_range_answers() {
         let sessions = Sessions::new();
         let h = Harness::start(sessions.clone()).await;
+        let _api = fake_api(&h.api_socket);
         let data = pattern(4 << 20);
         let file = h.media_root.join("film.mkv");
         std::fs::write(&file, &data).unwrap();
@@ -660,6 +670,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn media_denied_without_authorization_service() {
+        let sessions = Sessions::new();
+        let h = Harness::start(sessions.clone()).await;
+        let file = h.media_root.join("film.mkv");
+        std::fs::write(&file, b"private").unwrap();
+        let id = sessions.open("tok".into(), file, Mode::DirectPlay).await;
+        let conn = h.connect().await;
+        let response = request(&conn, "GET", &format!("/stream/{id}/file?token=tok"), &[], b"", None).await.unwrap();
+        assert_eq!(response.status, 404);
+        assert!(response.body.is_empty());
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn wrong_alpn_is_refused() {
         let h = Harness::start(Sessions::new()).await;
         let attempt = tokio::time::timeout(STEP, h.client.connect(h.server_addr(), b"other/1"))
@@ -673,6 +697,7 @@ mod tests {
     async fn stalled_stream_does_not_block_shutdown() {
         let sessions = Sessions::new();
         let h = Harness::start(sessions.clone()).await;
+        let _api = fake_api(&h.api_socket);
         // Larger than the stream's flow-control window: it cannot finish unread.
         let file = h.media_root.join("big.mkv");
         std::fs::write(&file, pattern(16 << 20)).unwrap();
