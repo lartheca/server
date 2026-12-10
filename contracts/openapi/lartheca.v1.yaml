@@ -35,6 +35,8 @@ tags:
     description: Account profiles and profile unlocks
   - name: tickets
     description: Device pairing and invitation tickets
+  - name: invitations
+    description: Account invitations
   - name: libraries
     description: Libraries visible to the current user
   - name: media
@@ -244,6 +246,124 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
 
+  /devices:
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: List devices visible to the authorized approver
+      description: Requires an unlocked main profile. Administrators see all devices; delegated approvers see only requests addressed to their account and devices locked to that account.
+      responses:
+        "200":
+          description: Visible devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Device" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /devices/{deviceId}/approve:
+    post:
+      tags: [devices]
+      operationId: approveDevice
+      summary: Approve a pending device
+      description: Requires an authorized unlocked main profile. Delegated approval always locks the device to the approver's account.
+      parameters:
+        - { $ref: "#/components/parameters/DeviceId" }
+      responses:
+        "204": { description: Device approved }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /devices/{deviceId}/revoke:
+    post:
+      tags: [devices]
+      operationId: revokeDevice
+      summary: Revoke a device and its sessions
+      description: Requires an authorized unlocked main profile. Revocation invalidates device sessions and profile unlocks.
+      parameters:
+        - { $ref: "#/components/parameters/DeviceId" }
+      responses:
+        "204": { description: Device revoked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /tickets:
+    post:
+      tags: [tickets]
+      operationId: createDeviceTicket
+      summary: Issue a device pairing ticket
+      description: Requires an unlocked administrator main profile. An optional account ID locks the paired device to that account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                account_id: { type: string }
+                expires_in: { type: integer, minimum: 1 }
+              additionalProperties: false
+      responses:
+        "201":
+          description: Pairing ticket returned once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssuedTicket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /invitations:
+    post:
+      tags: [invitations]
+      operationId: createInvitation
+      summary: Issue an account invitation
+      description: Requires an unlocked administrator main profile. The server does not send email or SMS.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                max_uses: { type: integer, minimum: 1, default: 1 }
+                expires_in: { type: integer, minimum: 1, default: 604800 }
+              additionalProperties: false
+      responses:
+        "201":
+          description: Invitation ticket returned once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssuedTicket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /invitations/redeem:
+    post:
+      tags: [invitations]
+      operationId: redeemInvitation
+      summary: Create an account with an invitation
+      description: Requires authenticated iroh transport and a valid invite token. Account, main profile, account-locked device approval and token consumption are atomic.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InvitationRedemption" }
+      responses:
+        "201": { description: Account created and device approved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
   /libraries:
     get:
       tags: [libraries]
@@ -327,6 +447,11 @@ components:
       description: Opaque account session token bound to the approved iroh device. Transport identity is authenticated independently; a token from another device is invalid.
 
   parameters:
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema: { type: string }
     LibraryId:
       name: libraryId
       in: path
@@ -429,6 +554,40 @@ components:
       properties:
         unlock_token: { type: string, description: Secret opaque profile unlock token }
         expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
       additionalProperties: false
 
     Universe:
