@@ -50,7 +50,7 @@ func (s *Store) CancelTicket(ctx context.Context, token string, now time.Time) e
 
 type TicketRedemption struct {
 	Token, NodeID, DeviceName, Platform       string
-	Shared                                   bool
+	Shared                                    bool
 	Email, PasswordHash, ProfileName, PINHash string
 }
 
