@@ -38,10 +38,16 @@ pub async fn start(
     } else if height != 0 || bitrate != 0 {
         anyhow::bail!("quality options are not valid for remux");
     }
+    let limit = cache_limit()?;
     let base = PathBuf::from("/transcode");
     tokio::fs::create_dir_all(&base).await?;
     let dir = base.join(uuid::Uuid::new_v4().simple().to_string());
     tokio::fs::create_dir(&dir).await?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).await?;
+    }
     let mut command = Command::new("ffmpeg");
     command
         .kill_on_drop(true)
@@ -90,7 +96,10 @@ pub async fn start(
                 _ = &mut deadline => break,
                 result = child.wait() => {
                     if result.is_ok_and(|status| status.success()) {
-                        let _ = stopped.changed().await;
+                        tokio::select! {
+                            _ = stopped.changed() => {},
+                            _ = &mut deadline => {},
+                        }
                     }
                     break;
                 }
@@ -103,7 +112,10 @@ pub async fn start(
                             }
                         }
                     }
-                    if total > 2 * 1024 * 1024 * 1024 { break; }
+                    if total > limit {
+                        tracing::warn!("HLS cache budget exceeded");
+                        break;
+                    }
                 }
             }
         }
@@ -112,6 +124,19 @@ pub async fn start(
         let _ = tokio::fs::remove_dir_all(&work_dir).await;
     });
     Ok(Arc::new(HlsJob { dir, stop }))
+}
+
+// The cache budget is an operator setting, not a client request.
+fn cache_limit() -> anyhow::Result<u64> {
+    let gib = match std::env::var("LARTHECA_TRANSCODE_CACHE_GIB") {
+        Ok(value) => value.parse::<u64>()?,
+        Err(std::env::VarError::NotPresent) => 8,
+        Err(err) => return Err(err.into()),
+    };
+    if !(1..=64).contains(&gib) {
+        anyhow::bail!("transcode cache budget must be between 1 and 64 GiB");
+    }
+    Ok(gib << 30)
 }
 
 pub fn valid_segment(name: &str) -> bool {
