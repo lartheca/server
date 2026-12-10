@@ -55,6 +55,7 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("open provider vault: %w", err)
 	}
 	api.EnableVault(v)
+	api.EnableMediaRoot(cfg.MediaDir)
 	// Clients reach the API through the engine's iroh gateway, on the Unix
 	// socket. The TCP port serves the local health check only.
 	apiLn, err := listenUnix(cfg.APISocket)
