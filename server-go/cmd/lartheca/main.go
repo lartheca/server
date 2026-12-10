@@ -21,6 +21,17 @@ import (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("proc", "api")
+	if len(os.Args)>1 {
+		if os.Args[1]!="library" {
+			log.Error("unknown command")
+			os.Exit(1)
+		}
+		if err:=libraryCommand(log,os.Args[2:]);err!=nil {
+			log.Error("library command failed","err",err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(log); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
