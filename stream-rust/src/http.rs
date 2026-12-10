@@ -33,6 +33,7 @@ struct Media {
 pub fn router(sessions: Sessions, media_root: PathBuf) -> Router {
     Router::new()
         .route("/stream/{session}/file", get(direct_play).head(direct_play))
+        .route("/stream/{session}/{asset}", get(hls_asset).head(hls_asset))
         .with_state(Media {
             sessions,
             root: media_root,
@@ -140,6 +141,81 @@ async fn direct_play(
     }
     let body = Body::from_stream(ReaderStream::new(file.take(count)));
     resp.body(body).unwrap()
+}
+
+async fn hls_asset(
+    State(media): State<Media>,
+    Path((session, asset)): Path<(String, String)>,
+    Query(q): Query<TokenQuery>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    if asset != "index.m3u8" && !crate::transcode::valid_segment(&asset) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(token) = token_from(&headers, q) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(grant) = media.sessions.authorize(&session, &token).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Some(job) = grant.hls else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if grant.mode != Mode::Hls {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let path = job.dir.join(&asset);
+    let meta = match tokio::fs::symlink_metadata(&path).await {
+        Ok(meta) if meta.is_file() => meta,
+        _ => return Response::builder()
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+            .header(header::RETRY_AFTER, "2")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::empty()).unwrap(),
+    };
+    if asset == "index.m3u8" {
+        if meta.len() > 1024 * 1024 {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        let Ok(raw) = tokio::fs::read_to_string(path).await else {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        };
+        if !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        let mut playlist = String::new();
+        for line in raw.lines() {
+            if line.starts_with('#') || line.is_empty() {
+                playlist.push_str(line);
+            } else if crate::transcode::valid_segment(line) {
+                playlist.push_str(line);
+                playlist.push_str("?token=");
+                playlist.push_str(&token);
+            } else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+            playlist.push('\n');
+        }
+        return Response::builder()
+            .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+            .header(header::CACHE_CONTROL, "private, no-store")
+            .header(header::CONTENT_LENGTH, playlist.len())
+            .body(if method == Method::HEAD { Body::empty() } else { Body::from(playlist) })
+            .unwrap();
+    }
+    if meta.len() > 32 * 1024 * 1024 {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let Ok(file) = tokio::fs::File::open(path).await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    Response::builder()
+        .header(header::CONTENT_TYPE, "video/mp2t")
+        .header(header::CACHE_CONTROL, "private, no-store")
+        .header(header::CONTENT_LENGTH, meta.len())
+        .body(if method == Method::HEAD { Body::empty() } else { Body::from_stream(ReaderStream::new(file)) })
+        .unwrap()
 }
 
 fn content_type(path: &std::path::Path) -> &'static str {
