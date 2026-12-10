@@ -47,6 +47,60 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /account/sessions:
+    get:
+      tags: [accounts]
+      operationId: listOwnSessions
+      summary: List active sessions of the current account with a main profile unlock
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Active sessions, never bearer tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    maxItems: 200
+                    items:
+                      type: object
+                      required: [id, device_name, platform, current, expires_at]
+                      properties:
+                        id: { type: string }
+                        device_name: { type: string }
+                        platform: { type: string }
+                        current: { type: boolean }
+                        expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /account/sessions/{sessionId}:
+    delete:
+      tags: [accounts]
+      operationId: revokeOwnSession
+      summary: Revoke another session of the current account, not device approval
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Session revoked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /discovery/artwork/{artworkId}:
     get:
       tags: [media]
