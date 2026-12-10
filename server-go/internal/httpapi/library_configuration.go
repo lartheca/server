@@ -65,6 +65,11 @@ func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, items)
 		return
 	}
+	if !s.libraryMu.TryLock() {
+		writeProblem(w, 409, "Library operation in progress", "")
+		return
+	}
+	defer s.libraryMu.Unlock()
 	// Check administrator authority before touching the filesystem.
 	if _, err := s.store.ProviderCredentialStatus(r.Context(), session, unlock, "tmdb", time.Now()); err != nil {
 		libraryConfigurationError(w, err)
@@ -104,6 +109,11 @@ func (s *Server) setLibraryEnabled(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.libraryMu.TryLock() {
+		writeProblem(w, 409, "Library operation in progress", "")
+		return
+	}
+	defer s.libraryMu.Unlock()
 	var in struct {
 		Enabled *bool `json:"enabled"`
 	}
