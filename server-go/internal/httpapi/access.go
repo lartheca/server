@@ -44,7 +44,7 @@ func (s *Server) requestDevice(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 		Platform string `json:"platform"`
 		Email    string `json:"account_email"`
-		Shared   bool `json:"shared"`
+		Shared   bool   `json:"shared"`
 	}
 	if !decodeAccess(w, r, &in) {
 		return
