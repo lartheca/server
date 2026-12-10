@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Bounded administrator-triggered movie/series scans and profile-authorized enabled library listing; scanner rejects symbolic links and separates movie from episode classification. Item listing and playback authorization remain pending.
+
 - Administrator library registration with canonical local roots, non-destructive activation and explicit creator grants. Dual-dialect migration 0005. Catalog access, scanning and playback integration remain pending.
 
 - Current integration snapshot (2026-12-10): secondary profile CRUD/avatar, ordinary-account administration, device session counts/activity, versioned appearance assets, AES-256-GCM provider vault, TMDB/Fanart.tv credential save/delete/status and live connection checks, TMDB movie/series discovery and search. Discovery denies age-restricted profiles; requests remain disabled. Local credential UI and connection tests reported working; latest discovery, PostgreSQL and server CI remain unverified. Earlier entries below describe their original implementation stages, not current limitations.
