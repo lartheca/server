@@ -47,6 +47,78 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /media/{itemId}/playback:
+    post:
+      tags: [media]
+      operationId: startDirectPlayback
+      summary: Start a device-bound direct playback session for an indexed video
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Temporary playback session
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [session_id, playback_path, streaming_token, expires_at, mode]
+                properties:
+                  session_id: { type: string }
+                  playback_path: { type: string }
+                  streaming_token: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  mode: { type: string, const: direct_play }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: Playback engine unavailable }
+  /media/{itemId}/probe:
+    get:
+      tags: [media]
+      operationId: probeCatalogVideo
+      summary: Inspect the selected authorized video file
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Technical media information without filesystem paths
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  container: { type: string }
+                  duration_ms: { type: integer }
+                  size_bytes: { type: integer }
+                  streams:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index: { type: integer }
+                        kind: { type: string }
+                        codec: { type: string }
+                        language: { type: string }
+                        title: { type: string }
+                        width: { type: integer }
+                        height: { type: integer }
+                        hdr: { type: boolean }
+                        channels: { type: integer }
+                        is_default: { type: boolean }
+                        is_forced: { type: boolean }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: Probe unavailable }
+
   /admin/libraries/{libraryId}/uploads:
     post:
       tags: [libraries]
