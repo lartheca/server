@@ -54,7 +54,7 @@ func (s *Server) unlockProfile(w http.ResponseWriter, r *http.Request) {
 	if !decodeAccess(w, r, &in) {
 		return
 	}
-	if len(in.PIN) < 4 || len(in.PIN) > 12 {
+	if in.PIN != "" && (len(in.PIN) < 4 || len(in.PIN) > 12) {
 		writeProblem(w, 400, "Invalid PIN format", "")
 		return
 	}
@@ -74,7 +74,7 @@ func (s *Server) unlockProfile(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 500, "Profile lookup failed", "")
 		return
 	}
-	if hash == "" || !auth.VerifySecret(in.PIN, hash) {
+	if (hash == "" && in.PIN != "") || (hash != "" && !auth.VerifySecret(in.PIN, hash)) {
 		writeProblem(w, 403, "Profile unlock denied", "")
 		return
 	}
