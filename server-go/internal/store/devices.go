@@ -17,12 +17,17 @@ type Device struct {
 // A repeated request never changes an existing device or its approval state.
 // The caller must take nodeID from the trusted gateway, not the request body.
 func (s *Store) RequestDevice(ctx context.Context, nodeID, name, platform string) (Device, error) {
+	return s.RequestDeviceWithHint(ctx, nodeID, name, platform, "", false)
+}
+
+// RequestDeviceWithHint stores an untrusted account hint without exposing account existence.
+func (s *Store) RequestDeviceWithHint(ctx context.Context, nodeID, name, platform, email string, shared bool) (Device, error) {
 	if len(nodeID) != 64 || strings.IndexFunc(nodeID, func(r rune) bool {
 		return !strings.ContainsRune("0123456789abcdef", r)
 	}) >= 0 || strings.TrimSpace(name) == "" || strings.TrimSpace(platform) == "" {
 		return Device{}, errors.New("store: invalid device")
 	}
-	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO devices(id, node_id, name, platform) VALUES (?, ?, ?, ?) ON CONFLICT(node_id) DO NOTHING`), NewID(), nodeID, name, platform)
+	_, err := s.db.ExecContext(ctx, s.q(`INSERT INTO devices(id, node_id, name, platform, requested_user_id, shared) VALUES (?, ?, ?, ?, (SELECT id FROM users WHERE lower(username) = lower(?)), ?) ON CONFLICT(node_id) DO NOTHING`), NewID(), nodeID, name, platform, strings.TrimSpace(email), shared)
 	if err != nil {
 		return Device{}, err
 	}
