@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Current integration snapshot (2026-12-10): secondary profile CRUD/avatar, ordinary-account administration, device session counts/activity, versioned appearance assets, AES-256-GCM provider vault, TMDB/Fanart.tv credential save/delete/status and live connection checks, TMDB movie/series discovery and search. Discovery denies age-restricted profiles; requests remain disabled. Local credential UI and connection tests reported working; latest discovery, PostgreSQL and server CI remain unverified. Earlier entries below describe their original implementation stages, not current limitations.
+
 - Versioned server appearance document, dual-dialect migration, authenticated retrieval and administrator-only publication with optimistic concurrency. Asset references remain disabled until asset storage is implemented.
 
 - Administrator-issued pairing tickets and invitations, with bounded lifetime and use counts, engine ticket encoding, and atomic redemption. Pairing may lock a device to an existing account; invitations create an ordinary account and main profile with an account-locked device. Revoked devices cannot redeem tickets. Dual-dialect persistence tests added.
