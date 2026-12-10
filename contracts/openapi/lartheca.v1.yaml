@@ -11,6 +11,11 @@ info:
     per bidirectional stream); the server identifies each device by its
     authenticated iroh NodeID (ADR-0014). Inside the container, `/health` is
     also served on `127.0.0.1:7700` (TCP) for the health check.
+    Security-free operations still require authenticated iroh transport except
+    the local health check. Protected operations require an approved device
+    and a device-bound account session, plus an authorized unlocked profile
+    when applicable. This alpha contract is a design target; routes may not
+    yet be implemented.
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
@@ -20,8 +25,12 @@ servers:
 tags:
   - name: system
     description: Server status
-  - name: auth
-    description: Sessions and tokens
+  - name: setup
+    description: First administrator setup
+  - name: devices
+    description: Device registration and approval
+  - name: session
+    description: Device-bound account sessions
   - name: libraries
     description: Libraries visible to the current user
   - name: media
@@ -48,36 +57,33 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
 
-  /auth/login:
+  /setup:
     post:
-      tags: [auth]
-      operationId: login
-      summary: Log in with a username and password
+      tags: [setup]
+      operationId: bootstrapServer
+      summary: Create the first administrator and approve this device
+      description: Requires a valid one-time bootstrap token and authenticated iroh transport. Account, main profile, device approval and token consumption are atomic. Available only before an administrator exists.
       security: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [username, password]
-              properties:
-                username: { type: string }
-                password: { type: string, format: password }
-                device_name: { type: string }
+              $ref: "#/components/schemas/BootstrapRequest"
       responses:
-        "200":
-          description: Authenticated
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/TokenPair" }
+        "201":
+          description: Administrator created and device approved
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 
-  /auth/refresh:
+  /devices/request:
     post:
-      tags: [auth]
-      operationId: refreshToken
-      summary: Exchange a refresh token for a new token pair
+      tags: [devices]
+      operationId: requestDeviceAccess
+      summary: Request approval for the authenticated iroh device
+      description: Creates a pending request without granting access. An optional account email is only a request hint, not proof of identity.
       security: []
       requestBody:
         required: true
@@ -85,16 +91,74 @@ paths:
           application/json:
             schema:
               type: object
-              required: [refresh_token]
+              required: [name, platform]
               properties:
-                refresh_token: { type: string }
+                name: { type: string, minLength: 1, maxLength: 128 }
+                platform: { type: string, minLength: 1, maxLength: 64 }
+                account_email: { type: string, format: email, maxLength: 254 }
+                shared: { type: boolean, default: false }
+              additionalProperties: false
       responses:
         "200":
-          description: New token pair
+          description: Current device status
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TokenPair" }
+              schema: { $ref: "#/components/schemas/DeviceStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /devices/status:
+    get:
+      tags: [devices]
+      operationId: getDeviceStatus
+      summary: Get the status of the authenticated iroh device
+      security: []
+      responses:
+        "200":
+          description: Device status without account or library information
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceStatus" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /session:
+    post:
+      tags: [session]
+      operationId: createSession
+      summary: Sign in on an approved device
+      description: Requires an approved iroh device. Locked devices may only sign in to their assigned account. Does not unlock any protected profile.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                password: { type: string, format: password, maxLength: 1024, writeOnly: true }
+              additionalProperties: false
+      responses:
+        "201":
+          description: Device-bound session created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [session]
+      operationId: revokeCurrentSession
+      summary: Revoke the current account session
+      responses:
+        "204": { description: Session revoked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /libraries:
     get:
@@ -175,7 +239,8 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      bearerFormat: opaque
+      description: Opaque account session token bound to the approved iroh device. Transport identity is authenticated independently; a token from another device is invalid.
 
   parameters:
     LibraryId:
@@ -190,6 +255,30 @@ components:
       schema: { type: string }
 
   responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Forbidden:
+      description: Device or account access denied
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: Operation conflicts with current server state
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RateLimited:
+      description: Too many attempts
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+          description: Seconds before another attempt is allowed
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     Unauthorized:
       description: Missing or invalid credentials
       content:
@@ -210,13 +299,97 @@ components:
         version: { type: string }
         engine: { type: string, enum: [up, down] }
 
-    TokenPair:
+    BootstrapRequest:
       type: object
-      required: [access_token, refresh_token, expires_in]
+      required: [token, email, password, profile_name, pin, device_name, platform]
       properties:
-        access_token: { type: string }
-        refresh_token: { type: string }
-        expires_in: { type: integer, description: Access token lifetime in seconds }
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        progress: { $ref: "#/components/schemas/Progress" }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+, writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
 
     Universe:
       type: string
