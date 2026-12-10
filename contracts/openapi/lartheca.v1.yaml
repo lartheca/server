@@ -639,6 +639,13 @@ components:
         welcome_message: { type: string, maxLength: 240 }
         logo_asset: { type: [string, "null"], pattern: '^[a-f0-9]{64}$' }
         background_asset: { type: [string, "null"], pattern: '^[a-f0-9]{64}$' }
+        logo_width: { type: number, minimum: 32, maximum: 160 }
+        logo_height: { type: number, minimum: 20, maximum: 56 }
+        logo_alignment: { type: string, enum: [start, center, end] }
+        show_service_name: { type: boolean }
+        background_fit: { type: string, enum: [cover, contain, fill] }
+        background_alignment: { type: string, enum: [center, top, bottom, left, right] }
+        background_dimming: { type: number, minimum: 0.55, maximum: 0.95 }
         text_scale: { type: number, minimum: 0.9, maximum: 1.3 }
         theme_mode: { type: string, enum: [system, light, dark] }
         font_family: { type: string, enum: [system, sans, serif, rounded, mono] }
