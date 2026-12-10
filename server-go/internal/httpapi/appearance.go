@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"math"
@@ -62,8 +63,8 @@ func appearanceList(value any, allowed []string) bool {
 	return true
 }
 
-// validateAppearance accepts only versioned declarative data. Asset uploads
-// are not implemented yet; non-null asset references are rejected until then.
+// validateAppearance accepts only versioned declarative data. Asset existence
+// is checked before publication.
 func validateAppearance(doc map[string]any) (int64, bool) {
 	version, ok := doc["schema_version"].(float64)
 	if !ok || version != 1 || !appearanceText(doc["name"], 64, true) {
@@ -88,7 +89,12 @@ func validateAppearance(doc map[string]any) (int64, bool) {
 		case "welcome_message":
 			if !appearanceText(value, 240, false) { return 0, false }
 		case "logo_asset", "background_asset":
-			if value != nil { return 0, false }
+			if value != nil {
+				s, ok := value.(string)
+				if !ok || !appearanceAssetID.MatchString(s) {
+					return 0, false
+				}
+			}
 		case "primary", "secondary", "accent", "background", "surface", "text":
 			s, ok := value.(string)
 			if !ok || !appearanceColor.MatchString(s) { return 0, false }
@@ -133,6 +139,19 @@ func (s *Server) updateAppearance(w http.ResponseWriter, r *http.Request) {
 	if !valid {
 		writeProblem(w, 400, "Invalid appearance configuration", "")
 		return
+	}
+	for _, key := range []string{"logo_asset", "background_asset"} {
+		if id, ok := doc[key].(string); ok {
+			_, _, err := s.store.AppearanceAsset(r.Context(), id)
+			if errors.Is(err, sql.ErrNoRows) {
+				writeProblem(w, 400, "Unknown appearance asset", "")
+				return
+			}
+			if err != nil {
+				writeProblem(w, 500, "Appearance asset lookup failed", "")
+				return
+			}
+		}
 	}
 	doc["revision"] = revision + 1
 	document, err := json.Marshal(doc)
