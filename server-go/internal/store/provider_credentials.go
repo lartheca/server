@@ -68,3 +68,14 @@ func (s *Store) DeleteProviderCredential(ctx context.Context, session DeviceSess
 	_, err = s.db.ExecContext(ctx, s.q("DELETE FROM secrets WHERE provider=? AND "+providerAdminGuard), append([]any{provider}, args...)...)
 	return err
 }
+
+// ReadProviderCredential returns encrypted data only to the authorized server handler.
+func (s *Store) ReadProviderCredential(ctx context.Context, session DeviceSession, unlock, provider string, now time.Time) ([]byte, []byte, error) {
+	args, err := providerAdminArgs(session, unlock, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	var nonce, encrypted []byte
+	err = s.db.QueryRowContext(ctx, s.q("SELECT nonce,ciphertext FROM secrets WHERE provider=? AND "+providerAdminGuard), append([]any{provider}, args...)...).Scan(&nonce, &encrypted)
+	return nonce, encrypted, err
+}
