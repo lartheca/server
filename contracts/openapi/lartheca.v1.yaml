@@ -68,6 +68,7 @@ paths:
       tags: [media]
       operationId: startDirectPlayback
       summary: Start a device-bound video playback session
+      description: Direct Stream copies compatible H.264 video into HLS and converts the first audio track to AAC if needed. Quality options apply only to HLS transcoding.
       security: [{ bearerAuth: [] }]
       parameters:
         - { $ref: "#/components/parameters/ItemId" }
@@ -83,7 +84,7 @@ paths:
               type: object
               additionalProperties: false
               properties:
-                mode: { type: string, enum: [direct_play, hls], default: direct_play }
+                mode: { type: string, enum: [direct_play, direct_stream, hls], default: direct_play }
                 max_height: { type: integer, enum: [360, 480, 720, 1080] }
                 max_bitrate_bps: { type: integer, minimum: 500000, maximum: 12000000 }
       responses:
@@ -99,7 +100,7 @@ paths:
                   playback_path: { type: string }
                   streaming_token: { type: string }
                   expires_at: { type: string, format: date-time }
-                  mode: { type: string, enum: [direct_play, hls] }
+                  mode: { type: string, enum: [direct_play, direct_stream, hls] }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "503": { description: Playback engine unavailable }
