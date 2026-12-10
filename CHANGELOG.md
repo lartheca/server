@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Internal device-bound session issuance, lookup and logout: opaque token digests only, approved-device and locked-account checks, expiry and disabled-account checks on every resolution. Credential verification and public handlers remain to be implemented; dual-dialect regression tests added.
+
 - Opaque token primitives: 256-bit CSPRNG tokens, canonical unpadded base64url encoding and SHA-256 storage digests. Tests cover generation and malformed input; no session or ticket issuance endpoint yet.
 
 - Internal pending-device registration and lookup by authenticated iroh NodeID. Repeated registration preserves existing metadata and approval/revocation state; dual-dialect tests cover invalid identities and revoked devices. Approval and authorization are not implemented yet.
