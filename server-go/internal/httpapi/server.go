@@ -57,6 +57,8 @@ func (s *Server) DeviceHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", s.health)
 	if s.store != nil {
 		mux.HandleFunc("POST /api/v1/setup", s.setup)
+		mux.HandleFunc("GET /api/v1/profiles", s.listProfiles)
+		mux.HandleFunc("POST /api/v1/profiles/{profileId}/unlock", s.unlockProfile)
 		mux.HandleFunc("POST /api/v1/devices/request", s.requestDevice)
 		mux.HandleFunc("GET /api/v1/devices/status", s.deviceStatus)
 		mux.HandleFunc("POST /api/v1/session", s.createSession)
