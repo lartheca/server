@@ -137,6 +137,16 @@ func (s *Store) DeleteEmptyManagedLibrary(ctx context.Context, session DeviceSes
 		}
 		// Lock the library row before checking contents; serialize with any
 		// foreign-key insertion referencing this library.
+		if s.dialect == Postgres {
+			var locked string
+			err := tx.QueryRowContext(ctx, s.q("SELECT id FROM libraries WHERE id=? FOR UPDATE"), id).Scan(&locked)
+			if err == sql.ErrNoRows {
+				return ErrLibraryNotFound
+			}
+			if err != nil {
+				return err
+			}
+		}
 		res, err = tx.ExecContext(ctx, s.q("UPDATE libraries SET name=name WHERE id=? AND enabled=? AND is_restricted=? AND universe<>'adult' AND media_type<>'legacy' AND "+providerAdminGuard),
 			append([]any{id, false, false}, args...)...)
 		if err != nil {
