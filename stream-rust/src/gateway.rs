@@ -188,9 +188,12 @@ impl Gateway {
     // Ask Go before every media request. No API response body is exposed.
     async fn authorize_media(&self, req: &Request<Incoming>, device: HeaderValue) -> bool {
         let path = req.uri().path();
-        let Some(id) = path.strip_prefix("/stream/").and_then(|p| p.strip_suffix("/file")) else {
+        let Some((id, asset)) = path.strip_prefix("/stream/").and_then(|p| p.split_once('/')) else {
             return false;
         };
+        if asset != "file" && asset != "index.m3u8" && !crate::transcode::valid_segment(asset) {
+            return false;
+        }
         if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return false;
         }
