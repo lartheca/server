@@ -13,10 +13,11 @@ type Profile struct {
 	IsMain      bool   `json:"is_main"`
 	PINRequired bool   `json:"pin_required"`
 	MaxAge      *int   `json:"max_age"`
+	Avatar      *string `json:"avatar"`
 }
 
 func (s *Store) ListProfiles(ctx context.Context, userID string) ([]Profile, error) {
-	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id, name, is_main, pin_hash IS NOT NULL, max_age FROM profiles WHERE user_id = ? ORDER BY position, id`), userID)
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT id, name, is_main, pin_hash IS NOT NULL, max_age, avatar FROM profiles WHERE user_id = ? ORDER BY position, id`), userID)
 	if err != nil {
 		return nil, err
 	}
@@ -24,7 +25,7 @@ func (s *Store) ListProfiles(ctx context.Context, userID string) ([]Profile, err
 	out := make([]Profile, 0)
 	for rows.Next() {
 		var p Profile
-		if err := rows.Scan(&p.ID, &p.Name, &p.IsMain, &p.PINRequired, &p.MaxAge); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.IsMain, &p.PINRequired, &p.MaxAge, &p.Avatar); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -94,4 +95,37 @@ func (s *Store) ResolveMainUnlock(ctx context.Context, session DeviceSession, to
 		return ErrSessionDenied
 	}
 	return err
+}
+
+// UpdateProfileAvatar authorizes and updates the owned profile in one SQL statement.
+func (s *Store) UpdateProfileAvatar(ctx context.Context, session DeviceSession, unlock, profileID, avatar string, now time.Time) error {
+	digest, err := OpaqueTokenDigest(unlock)
+	if err != nil {
+		return ErrSessionDenied
+	}
+	switch avatar {
+	case "default", "cat", "dog", "rabbit", "bird", "robot", "fox", "bear", "owl", "panda", "astronaut", "dinosaur":
+	default:
+		return errors.New("store: invalid avatar")
+	}
+	result, err := s.db.ExecContext(ctx, s.q(`
+		UPDATE profiles SET avatar = ?
+		WHERE id = ? AND user_id = ?
+		  AND EXISTS (
+		    SELECT 1 FROM profile_unlocks k
+		    JOIN profiles p ON p.id = k.profile_id AND p.user_id = k.user_id
+		    JOIN device_sessions x ON x.id = k.session_id AND x.user_id = k.user_id
+		    JOIN devices d ON d.id = x.device_id JOIN users u ON u.id = x.user_id
+		    WHERE k.token_hash = ? AND k.session_id = ? AND k.user_id = ?
+		      AND k.expires_at > ? AND p.is_main = ? AND (u.is_admin = false OR p.pin_hash IS NOT NULL)
+		      AND x.revoked_at IS NULL AND x.expires_at > ?
+		      AND d.status = 'approved' AND (d.locked_user_id IS NULL OR d.locked_user_id = u.id)
+		      AND u.disabled_at IS NULL AND (u.expires_at IS NULL OR u.expires_at > ?)
+		  )
+	`), avatar, profileID, session.UserID, digest, session.ID, session.UserID, timeArg(now), true, timeArg(now), timeArg(now))
+	if err != nil { return err }
+	n, err := result.RowsAffected()
+	if err != nil { return err }
+	if n != 1 { return ErrSessionDenied }
+	return nil
 }
