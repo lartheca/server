@@ -31,6 +31,8 @@ tags:
     description: Device registration and approval
   - name: session
     description: Device-bound account sessions
+  - name: accounts
+    description: Administrator account management
   - name: profiles
     description: Account profiles and profile unlocks
   - name: tickets
@@ -503,6 +505,40 @@ paths:
                         can_approve_devices: { type: boolean }
                         status: { type: string, enum: [active, disabled, expired] }
                         profile_count: { type: integer, minimum: 0 }
+                        expires_at: { type: [string, "null"], format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /accounts/{accountId}:
+    put:
+      tags: [accounts]
+      operationId: updateManagedAccount
+      summary: Manage an ordinary account
+      description: Requires an unlocked administrator main profile. Administrator accounts cannot be modified by this endpoint. Suspension or changes to permissions or expiration revoke all target sessions and outstanding targeted tickets.
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [disabled, can_approve_devices, expires_at]
+              properties:
+                disabled: { type: boolean }
+                can_approve_devices: { type: boolean }
+                expires_at: { type: [string, "null"], format: date-time }
+      responses:
+        "204": { description: Account updated }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
