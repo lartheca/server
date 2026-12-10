@@ -350,6 +350,58 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+    put:
+      tags: [profiles]
+      operationId: updateSecondaryProfile
+      summary: Update an owned secondary profile
+      description: Requires an unlocked main profile. Omitted PIN preserves the current PIN; an empty PIN removes it. Replaces name, avatar and age limit. Invalidates existing profile unlocks.
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, avatar, max_age]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                avatar: { type: string, enum: [default, cat, dog, rabbit, bird, robot, fox, bear, owl, panda, astronaut, dinosaur] }
+                pin: { type: string, pattern: '^([0-9]{4,12})?$', writeOnly: true }
+                max_age: { type: [integer, "null"], minimum: 0, maximum: 21 }
+      responses:
+        "204": { description: Profile updated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    delete:
+      tags: [profiles]
+      operationId: deleteSecondaryProfile
+      summary: Permanently delete an owned secondary profile
+      description: Requires an unlocked main profile. Deletes its progress and unlocks. Main profiles cannot be deleted.
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Profile deleted }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /profiles/{profileId}/unlock:
     post:
       tags: [profiles]
