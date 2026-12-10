@@ -45,6 +45,68 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /appearance/assets:
+    post:
+      tags: [system]
+      operationId: uploadAppearanceAsset
+      summary: Upload a server-owned branding image
+      description: Requires an administrator and an unlocked main profile. PNG or JPEG only, encoded as base64, at most 512 KiB decoded.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [data]
+              properties:
+                data: { type: string, contentEncoding: base64, maxLength: 699052 }
+      responses:
+        "201":
+          description: Stored image
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string, pattern: '^[a-f0-9]{64}$' }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /appearance/assets/{assetId}:
+    get:
+      tags: [system]
+      operationId: getAppearanceAsset
+      summary: Retrieve a server-owned branding image
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: assetId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-f0-9]{64}$' }
+      responses:
+        "200":
+          description: Image encoded for the native JSON transport
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, media_type]
+                properties:
+                  data: { type: string, contentEncoding: base64 }
+                  media_type: { type: string, enum: [image/png, image/jpeg] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: Asset not found }
+
   /appearance:
     get:
       tags: [system]
