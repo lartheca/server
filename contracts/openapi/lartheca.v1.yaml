@@ -47,6 +47,66 @@ tags:
     description: Playback and reading progress sync
 
 paths:
+  /providers/{providerId}/credential:
+    parameters:
+      - name: providerId
+        in: path
+        required: true
+        schema: { type: string, enum: [tmdb, fanart] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getProviderCredentialStatus
+      summary: Read credential presence without revealing its value
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Stored credential status, not connection validation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured]
+                properties:
+                  configured: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown provider }
+    put:
+      tags: [system]
+      operationId: saveProviderCredential
+      summary: Store or replace a credential using the encrypted vault
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential]
+              properties:
+                credential: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+      responses:
+        "204": { description: Credential stored }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown provider }
+    delete:
+      tags: [system]
+      operationId: deleteProviderCredential
+      summary: Remove the stored credential
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Credential removed or already absent }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown provider }
+
   /appearance/assets:
     post:
       tags: [system]
