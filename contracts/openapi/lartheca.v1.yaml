@@ -505,6 +505,7 @@ paths:
                         can_approve_devices: { type: boolean }
                         status: { type: string, enum: [active, disabled, expired] }
                         profile_count: { type: integer, minimum: 0 }
+                        disabled: { type: boolean }
                         expires_at: { type: [string, "null"], format: date-time }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
