@@ -9,19 +9,36 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/lartheca/server/server-go/internal/auth"
 	"github.com/lartheca/server/server-go/internal/engine"
+	"github.com/lartheca/server/server-go/internal/store"
 )
 
 // Version is set at build time with -ldflags.
 var Version = "dev"
 
 type Server struct {
-	engine engine.Checker
-	log    *slog.Logger
+	engine    engine.Checker
+	log       *slog.Logger
+	store     *store.Store
+	limiter   *auth.Limiter
+	dummyHash string
 }
 
 func New(e engine.Checker, log *slog.Logger) *Server {
 	return &Server{engine: e, log: log}
+}
+
+// EnableAccess installs the database-backed access handlers before serving.
+func (s *Server) EnableAccess(db *store.Store) error {
+	hash, err := auth.HashSecret("dummy credential for unknown accounts")
+	if err != nil {
+		return err
+	}
+	s.store = db
+	s.limiter = auth.NewLimiter()
+	s.dummyHash = hash
+	return nil
 }
 
 // PublicHandler serves the local TCP port: the health check only, for the
@@ -38,6 +55,22 @@ func (s *Server) PublicHandler() http.Handler {
 func (s *Server) DeviceHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.health)
+	if s.store != nil {
+		mux.HandleFunc("POST /api/v1/setup", s.setup)
+		mux.HandleFunc("POST /api/v1/tickets", s.createTicket)
+		mux.HandleFunc("POST /api/v1/tickets/redeem", s.redeemDeviceTicket)
+		mux.HandleFunc("POST /api/v1/invitations", s.createInvitation)
+		mux.HandleFunc("POST /api/v1/invitations/redeem", s.redeemInvitation)
+		mux.HandleFunc("GET /api/v1/profiles", s.listProfiles)
+		mux.HandleFunc("GET /api/v1/devices", s.listDevices)
+		mux.HandleFunc("POST /api/v1/devices/{deviceId}/approve", s.approveDevice)
+		mux.HandleFunc("POST /api/v1/devices/{deviceId}/revoke", s.revokeDevice)
+		mux.HandleFunc("POST /api/v1/profiles/{profileId}/unlock", s.unlockProfile)
+		mux.HandleFunc("POST /api/v1/devices/request", s.requestDevice)
+		mux.HandleFunc("GET /api/v1/devices/status", s.deviceStatus)
+		mux.HandleFunc("POST /api/v1/session", s.createSession)
+		mux.HandleFunc("DELETE /api/v1/session", s.deleteSession)
+	}
 	return RequireDevice(mux)
 }
 

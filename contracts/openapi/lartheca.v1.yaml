@@ -187,7 +187,7 @@ paths:
       tags: [profiles]
       operationId: unlockProfile
       summary: Unlock a protected profile in the current session
-      description: Requires profile ownership and a valid PIN. The short-lived unlock is bound to the current device, account session and profile. Attempts are rate limited.
+      description: Requires profile ownership and a valid PIN for protected profiles, or an empty PIN for PIN-free profiles. The short-lived unlock is bound to the current device, account session and profile. Attempts are rate limited.
       parameters:
         - name: profileId
           in: path
@@ -252,6 +252,11 @@ paths:
       operationId: listDevices
       summary: List devices visible to the authorized approver
       description: Requires an unlocked main profile. Administrators see all devices; delegated approvers see only requests addressed to their account and devices locked to that account.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
       responses:
         "200":
           description: Visible devices
@@ -270,6 +275,10 @@ paths:
       summary: Approve a pending device
       description: Requires an authorized unlocked main profile. Delegated approval always locks the device to the approver's account.
       parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
         - { $ref: "#/components/parameters/DeviceId" }
       responses:
         "204": { description: Device approved }
@@ -285,6 +294,10 @@ paths:
       summary: Revoke a device and its sessions
       description: Requires an authorized unlocked main profile. Revocation invalidates device sessions and profile unlocks.
       parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
         - { $ref: "#/components/parameters/DeviceId" }
       responses:
         "204": { description: Device revoked }
@@ -298,6 +311,11 @@ paths:
       operationId: createDeviceTicket
       summary: Issue a device pairing ticket
       description: Requires an unlocked administrator main profile. An optional account ID locks the paired device to that account.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -306,7 +324,7 @@ paths:
               type: object
               properties:
                 account_id: { type: string }
-                expires_in: { type: integer, minimum: 1 }
+                expires_in: { type: integer, minimum: 1, maximum: 604800, default: 86400 }
               additionalProperties: false
       responses:
         "201":
@@ -317,6 +335,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Ticket engine unavailable }
 
   /invitations:
     post:
@@ -324,6 +343,11 @@ paths:
       operationId: createInvitation
       summary: Issue an account invitation
       description: Requires an unlocked administrator main profile. The server does not send email or SMS.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
       requestBody:
         required: true
         content:
@@ -331,8 +355,8 @@ paths:
             schema:
               type: object
               properties:
-                max_uses: { type: integer, minimum: 1, default: 1 }
-                expires_in: { type: integer, minimum: 1, default: 604800 }
+                max_uses: { type: integer, minimum: 1, maximum: 100, default: 1 }
+                expires_in: { type: integer, minimum: 1, maximum: 604800, default: 604800 }
               additionalProperties: false
       responses:
         "201":
@@ -343,6 +367,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Ticket engine unavailable }
 
   /invitations/redeem:
     post:

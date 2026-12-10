@@ -10,6 +10,24 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Administrator-issued pairing tickets and invitations, with bounded lifetime and use counts, engine ticket encoding, and atomic redemption. Pairing may lock a device to an existing account; invitations create an ordinary account and main profile with an account-locked device. Revoked devices cannot redeem tickets. Dual-dialect persistence tests added.
+
+- Account-scoped profile listing and session-bound profile unlocks (maximum 15 minutes), including PIN-free profile selection. Device administration endpoints require a main-profile unlock header and administrator or delegated permissions. Full bootstrap-to-device-revocation HTTP integration test added; account-level throttling and concurrent authorization hardening remain pending.
+
+- First administrator bootstrap: startup rotates a 24-hour single-use setup ticket until an administrator exists; trusted setup endpoint hashes credentials and atomically creates the administrator, main profile and approved device while consuming the ticket. Setup ticket is deliberately logged for the local operator; keep it private. Tests cover rotation, rollback, concurrent setup and replay.
+
+- Argon2id password/PIN hashing with fixed-cost PHC validation, bounded concurrent authentication work and per-device cooldown. Device request/status and device-bound login/logout handlers are wired only to the trusted Unix API socket. HTTP integration tests added; bootstrap, account-level throttling and profile authorization remain pending.
+
+- Internal device approval and transactional revocation, with administrator and delegated approver scope checks. Revocation marks sessions revoked and removes profile unlocks. Main-profile authentication and request addressing are still required at the API boundary; dual-dialect tests added.
+
+- Internal device-bound session issuance, lookup and logout: opaque token digests only, approved-device and locked-account checks, expiry and disabled-account checks on every resolution. Credential verification and public handlers remain to be implemented; dual-dialect regression tests added.
+
+- Opaque token primitives: 256-bit CSPRNG tokens, canonical unpadded base64url encoding and SHA-256 storage digests. Tests cover generation and malformed input; no session or ticket issuance endpoint yet.
+
+- Internal pending-device registration and lookup by authenticated iroh NodeID. Repeated registration preserves existing metadata and approval/revocation state; dual-dialect tests cover invalid identities and revoked devices. Approval and authorization are not implemented yet.
+
+- Internal account persistence: transactional creation of an account and its main profile, case-insensitive email lookup without credential hashes, and cross-dialect regression tests. No authentication handlers or password hashing yet.
+
 - Migration `0002_access` for SQLite and PostgreSQL: profiles, devices, device-bound sessions, profile unlocks, tickets and profile progress (ADR-0014). Legacy progress and refresh-token tables are retained pending explicit cleanup; no authentication handlers yet.
 
 - iroh is the server's only entry point: apps connect to the engine over iroh (UDP `LARTHECA_IROH_PORT`, default `7700`) using tickets built by the engine's `MakeTicket` RPC (server-go hands them out in a later step). `/config/iroh.key` is the server's identity: back it up with `/config`, losing it means every device pairs again. iroh uses n0's public relays and n0 DNS discovery by default (the server publishes its NodeID and home relay URL, not its IP addresses); `LARTHECA_IROH_RELAYS=off` turns both off. Port mapping (UPnP, NAT-PMP, PCP) is on, but under Docker's default bridge network it does not reach the router, and the server knows only its container address: apps connect through the relays (or a direct path found by hole punching). Direct LAN connections and `LARTHECA_IROH_RELAYS=off` need `network_mode: host`; forward UDP 7700 on the router for direct connections from outside the LAN. The image exposes `7700/udp` (`compose.yaml` publishes `7700:7700/udp`); TCP 7700 answers only `GET /api/v1/health`, on `127.0.0.1` inside the container, for the Docker health check. The engine builds with Rust 1.99.1 (iroh needs 1.91 or later).
