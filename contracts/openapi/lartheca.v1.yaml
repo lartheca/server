@@ -953,6 +953,8 @@ components:
         status: { type: string, enum: [pending, approved, revoked] }
         shared: { type: boolean }
         locked_account_id: { type: [string, "null"] }
+        valid_sessions: { type: integer, minimum: 0, description: Unexpired non-revoked sessions visible to the requesting administrator or delegate }
+        last_seen_at: { type: [string, "null"], format: date-time, description: Last recorded authenticated activity; not a live connection indicator }
       additionalProperties: false
 
     IssuedTicket:
