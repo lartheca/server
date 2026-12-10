@@ -17,6 +17,9 @@ import (
 )
 
 var appearanceEnums = map[string][]string{
+	"logo_alignment": {"start", "center", "end"},
+	"background_fit": {"cover", "contain", "fill"},
+	"background_alignment": {"center", "top", "bottom", "left", "right"},
 	"theme_mode": {"system", "light", "dark"},
 	"font_family": {"system", "sans", "serif", "rounded", "mono"},
 	"font_weight": {"regular", "medium", "bold"},
@@ -98,10 +101,29 @@ func validateAppearance(doc map[string]any) (int64, bool) {
 		case "primary", "secondary", "accent", "background", "surface", "text":
 			s, ok := value.(string)
 			if !ok || !appearanceColor.MatchString(s) { return 0, false }
+		case "logo_width", "logo_height", "background_dimming":
+			n, ok := value.(float64)
+			if !ok {
+				return 0, false
+			}
+			switch key {
+			case "logo_width":
+				if n < 32 || n > 160 {
+					return 0, false
+				}
+			case "logo_height":
+				if n < 20 || n > 56 {
+					return 0, false
+				}
+			case "background_dimming":
+				if n < 0.55 || n > 0.95 {
+					return 0, false
+				}
+			}
 		case "text_scale":
 			n, ok := value.(float64)
 			if !ok || n < 0.9 || n > 1.3 { return 0, false }
-		case "navigation_labels", "show_hero", "show_titles", "show_progress", "show_badges":
+		case "show_service_name", "navigation_labels", "show_hero", "show_titles", "show_progress", "show_badges":
 			if _, ok := value.(bool); !ok { return 0, false }
 		case "universe_order":
 			if !appearanceList(value, []string{"home", "movies", "series", "music", "books", "comics", "audiobooks"}) { return 0, false }
