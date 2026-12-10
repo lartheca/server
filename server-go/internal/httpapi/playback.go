@@ -22,7 +22,7 @@ var streamID = regexp.MustCompile("^[a-f0-9]{32}$")
 type playbackGrant struct {
 	session store.DeviceSession
 	item, file, path, node, digest, unlockDigest string
-	expires time.Time
+	issued, expires time.Time
 }
 
 func (s *Server) playbackFile(w http.ResponseWriter,r *http.Request)(store.DeviceSession,string,store.PlaybackFile,bool){
@@ -121,6 +121,8 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	s.playbackMu.Lock()
 	defer s.playbackMu.Unlock()
 	now:=time.Now()
+	// Recheck the live unlock immediately before issuing the grant.
+	if _,err:=s.store.PlaybackFileFor(r.Context(),session,unlock,f.ItemID,f.ID,now);err!=nil{catalogError(w,err);return}
 	for id,g:=range s.playbacks{if !now.Before(g.expires){delete(s.playbacks,id)}}
 	if len(s.playbacks)>=128{writeProblem(w,503,"Playback capacity reached","");return}
 	client,closeConn,err:=s.engineClient()
@@ -151,7 +153,7 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	expires:=now.Add(4*time.Hour)
 	if session.ExpiresAt.Before(expires){expires=session.ExpiresAt}
 	if s.playbacks==nil{s.playbacks=make(map[string]playbackGrant)}
-	s.playbacks[id]=playbackGrant{session:session,item:f.ItemID,file:f.ID,path:f.Path,node:node,digest:digest,unlockDigest:unlockDigest,expires:expires}
+	s.playbacks[id]=playbackGrant{session:session,item:f.ItemID,file:f.ID,path:f.Path,node:node,digest:digest,unlockDigest:unlockDigest,issued:now,expires:expires}
 	w.Header().Set("Cache-Control","no-store")
 	writeJSON(w,201,map[string]any{"session_id":id,"playback_path":result.GetPlaybackPath(),"streaming_token":token,"expires_at":expires,"mode":opt.Mode})
 }
@@ -170,7 +172,7 @@ func (s *Server) authorizeStream(w http.ResponseWriter,r *http.Request){
 	if err!=nil || !ok || node!=g.node || subtle.ConstantTimeCompare([]byte(digest),[]byte(g.digest))!=1 || !time.Now().Before(g.expires){
 		writeProblem(w,404,"Playback unavailable","");return
 	}
-	f,err:=s.store.PlaybackFileForDigest(r.Context(),g.session,g.unlockDigest,g.item,g.file,time.Now())
+	f,err:=s.store.PlaybackFileForGrant(r.Context(),g.session,g.unlockDigest,g.item,g.file,g.issued,time.Now())
 	if err!=nil || f.Path!=g.path || !s.playbackPathValid(f){writeProblem(w,404,"Playback unavailable","");return}
 	w.Header().Set("Cache-Control","no-store")
 	w.WriteHeader(204)
