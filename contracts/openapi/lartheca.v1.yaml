@@ -1310,6 +1310,7 @@ components:
         size: { type: integer }
         offset: { type: integer }
         state: { type: string, enum: [pending, complete] }
+        indexed: { type: boolean, description: Published file has been indexed successfully; false permits a completion retry }
 
     LibraryConfiguration:
       type: object
@@ -1665,7 +1666,7 @@ components:
           schema: { type: string }
       responses:
         "200":
-          description: Published upload; catalogue indexing is a separate operation
+          description: Published upload with catalogue indexing status; retry completion if indexing is pending
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MediaUpload" }
