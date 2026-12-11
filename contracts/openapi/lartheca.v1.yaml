@@ -395,6 +395,25 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { description: Scan interrupted; partial results may have been committed }
 
+  /admin/libraries/{libraryId}:
+    delete:
+      tags: [libraries]
+      operationId: deleteEmptyLibrary
+      summary: Remove disabled empty library configuration without deleting files
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/LibraryId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Library configuration removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Library is active or not empty, or reserved root contains files }
+
   /admin/libraries/{libraryId}/enabled:
     put:
       tags: [libraries]
