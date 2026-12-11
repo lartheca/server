@@ -2302,7 +2302,7 @@ components:
       required: [name, media_type, paths, enabled]
       properties:
         name: { type: string, minLength: 1, maxLength: 64 }
-        media_type: { type: string, enum: [movies, series, music, books, comics, manga, audiobooks] }
+        media_type: { type: string, enum: [movies, series, music, books, comics, manga, audiobooks, private] }
         paths:
           description: Existing absolute server folders or paths relative to the configured media root; traversal and symlinks are rejected.
           type: array
@@ -2314,7 +2314,7 @@ components:
         is_restricted:
           type: boolean
           default: false
-          description: Reserve a private root only; requires enabled=false and grants no profile access.
+          description: Reserve a private root only; requires enabled=false and grants no profile access. The private media type always implies this restriction.
     ManagedLibrary:
       allOf:
         - $ref: "#/components/schemas/Library"
