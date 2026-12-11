@@ -218,3 +218,40 @@ func (s *Store) SetLibraryEnabled(ctx context.Context, session DeviceSession, un
 	}
 	return nil
 }
+
+// DeleteEmptyLibrary removes configuration only, never filesystem contents.
+// Populated or enabled libraries cannot be deleted by this operation.
+func (s *Store) DeleteEmptyLibrary(ctx context.Context, session DeviceSession, unlock, id string, now time.Time) error {
+	args, err := providerAdminArgs(session, unlock, now)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, s.q("UPDATE server_appearance SET revision=revision WHERE id=1 AND "+providerAdminGuard), args...)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrAppearanceDenied
+		}
+		result, err = tx.ExecContext(ctx, s.q(`DELETE FROM libraries
+			WHERE id=? AND enabled=false
+			AND NOT EXISTS (SELECT 1 FROM media_items i WHERE i.library_id=libraries.id)
+			AND `+providerAdminGuard), append([]any{id}, args...)...)
+		if err != nil {
+			return err
+		}
+		n, err = result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrLibraryConflict
+		}
+		return nil
+	})
+}
