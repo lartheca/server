@@ -1406,6 +1406,38 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /home:
+    get:
+      tags: [media]
+      operationId: getPersonalizedHome
+      summary: Get the unlocked profile's resume and recently added video shelves
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 12 }
+      responses:
+        "200":
+          description: Authorized playable videos only; resume positions in milliseconds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resume, recent]
+                properties:
+                  resume:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+                  recent:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /media/{itemId}:
     get:
       tags: [media]
@@ -1855,6 +1887,16 @@ components:
         progress: { $ref: "#/components/schemas/Progress" }
         available: { type: boolean, description: At least one indexed file is not marked missing }
         can_play: { type: boolean, description: Account has play permission and a non-missing file is indexed; playback itself requires separate authorization }
+
+    HomeVideo:
+      allOf:
+        - { $ref: "#/components/schemas/MediaItem" }
+        - type: object
+          required: [position, completed]
+          properties:
+            position: { type: integer, minimum: 0 }
+            completed: { type: boolean }
+            series_title: { type: string }
 
     MediaItemPage:
       type: object
