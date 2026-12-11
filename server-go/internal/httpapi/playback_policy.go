@@ -11,6 +11,7 @@ type playerCapabilities struct {
 	VideoCodecs []string `json:"video_codecs"`
 	AudioCodecs []string `json:"audio_codecs"`
 	HLS bool `json:"hls"`
+	HLSFMP4 bool `json:"hls_fmp4"`
 	HDR bool `json:"hdr"`
 	MaxHeight int32 `json:"max_height"`
 }
@@ -66,15 +67,21 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 		opt.Mode="direct_play";opt.MaxHeight=0;opt.MaxBitrate=0
 		return opt,true
 	}
-	// The HLS pipeline produces SDR H.264 and AAC stereo, tone-mapping HDR input.
-	if !processing || !c.HLS ||
-		!slices.Contains(c.VideoCodecs,"h264") || !slices.Contains(c.AudioCodecs,"aac"){return opt,false}
+	// HLS produces SDR video and AAC stereo, tone-mapping HDR input.
+	if !processing || !c.HLS || !slices.Contains(c.AudioCodecs,"aac"){return opt,false}
+	// Keep the legacy H.264/MPEG-TS preference. HEVC requires an explicit
+	// fragmented-MP4 HLS capability, not just a native HEVC decoder.
+	h264 := slices.Contains(c.VideoCodecs, "h264")
+	hevc := c.HLSFMP4 && slices.Contains(c.VideoCodecs, "hevc")
+	if !h264 && !hevc { return opt, false }
 	// Direct Stream copies video and therefore cannot tone-map HDR.
-	if opt.StartPositionMs == 0 && withinLimit && !video.GetHdr() && video.GetCodec()=="h264"{
+	if h264 && opt.StartPositionMs == 0 && withinLimit && !video.GetHdr() && video.GetCodec()=="h264"{
 		opt.Mode="direct_stream";opt.MaxHeight=0;opt.MaxBitrate=0
 		return opt,true
 	}
 	opt.Mode="hls"
+	opt.VideoCodec = "h264"
+	if !h264 { opt.VideoCodec = "hevc" }
 	max:=min(c.MaxHeight,int32(1080))
 	if opt.MaxHeight>0{max=min(max,opt.MaxHeight)}else{max=min(max,int32(720))}
 	for _,h:=range []int32{1080,720,480,360}{

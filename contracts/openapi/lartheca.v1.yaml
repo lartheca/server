@@ -99,6 +99,7 @@ paths:
                     video_codecs: { type: array, maxItems: 32, items: { type: string, maxLength: 32 } }
                     audio_codecs: { type: array, maxItems: 32, items: { type: string, maxLength: 32 } }
                     hls: { type: boolean }
+                    hls_fmp4: { type: boolean, default: false, description: Explicit support for fragmented MP4 HLS. Auto may select HEVC HLS when H.264 is unavailable and HEVC is supported. }
                     hdr: { type: boolean }
                     max_height: { type: integer, minimum: 360, maximum: 4320 }
                 max_height: { type: integer, enum: [360, 480, 720, 1080] }

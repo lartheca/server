@@ -122,3 +122,41 @@ func TestAutoSelectedTextSubtitle(t *testing.T) {
         t.Fatal("bitmap subtitles are not supported")
     }
 }
+
+func TestAutoHEVCRequiresExplicitFMP4Capability(t *testing.T) {
+    source := &pb.ProbeResponse{Container: "matroska", DurationMs: 10000, Streams: []*pb.Stream{
+        {Kind: pb.StreamKind_STREAM_KIND_VIDEO, Codec: "hevc", Height: 1080},
+        {Kind: pb.StreamKind_STREAM_KIND_AUDIO, Codec: "aac"},
+    }}
+    for _, tc := range []struct {
+        name string
+        codecs []string
+        hls, fmp4, processing bool
+        want string
+    }{
+        {"legacy", []string{"h264"}, true, false, true, "h264"},
+        {"both prefer h264", []string{"hevc","h264"}, true, true, true, "h264"},
+        {"hevc fmp4", []string{"hevc"}, true, true, true, "hevc"},
+        {"hevc native only", []string{"hevc"}, true, false, true, ""},
+        {"no hls", []string{"hevc"}, false, true, true, ""},
+        {"disabled", []string{"hevc"}, true, true, false, ""},
+    } {
+        t.Run(tc.name, func(t *testing.T) {
+            opt := playbackOptions{Mode: "auto", Capabilities: &playerCapabilities{
+                Containers: []string{"mov"}, VideoCodecs: tc.codecs, AudioCodecs: []string{"aac"},
+                HLS: tc.hls, HLSFMP4: tc.fmp4, MaxHeight: 1080,
+            }}
+            got, ok := choosePlayback(opt, source, tc.processing)
+            if ok != (tc.want != "") || ok && (got.Mode != "hls" || got.VideoCodec != tc.want) {
+                t.Fatalf("got %+v, %v; want %q", got, ok, tc.want)
+            }
+        })
+    }
+    // A native HEVC file remains directly playable without HLS support.
+    opt := playbackOptions{Mode: "auto", Capabilities: &playerCapabilities{
+        Containers: []string{"matroska"}, VideoCodecs: []string{"hevc"}, AudioCodecs: []string{"aac"}, MaxHeight: 1080,
+    }}
+    if got, ok := choosePlayback(opt, source, false); !ok || got.Mode != "direct_play" {
+        t.Fatalf("native HEVC should not require fMP4 HLS: %+v, %v", got, ok)
+    }
+}
