@@ -52,7 +52,7 @@ pub async fn start(
 ) -> anyhow::Result<Arc<HlsJob>> {
     let HlsOptions { height, bitrate, copy_video, .. } = options;
     let permit = slots.try_acquire_owned()?;
-    if options.adaptive && (options.copy_video || options.hevc || options.encoder != crate::hardware::Encoder::Software || height < 480 || bitrate < 1_500_000) {
+    if options.adaptive && (options.copy_video || options.encoder != crate::hardware::Encoder::Software || height < 480 || bitrate < 1_500_000) {
         anyhow::bail!("unsupported adaptive HLS options");
     }
     if !copy_video {
@@ -414,18 +414,30 @@ fn adaptive_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
     // Closed GOPs and identical forced keyframe times align the renditions.
     for (name, height, bitrate) in [("low", 360, low_bitrate(options)), ("high", options.height, options.bitrate)] {
         command.args(["-map", "0:V:0", "-map"]).arg(&audio_map)
-            .args(["-sn", "-dn", "-map_metadata", "-1", "-c:v", "libx264", "-preset", "veryfast", "-vf"])
+            .args(["-sn", "-dn", "-map_metadata", "-1", "-c:v", crate::hardware::Encoder::Software.codec(options.hevc), "-preset", "veryfast", "-vf"])
             .arg(video_filter(crate::hardware::Encoder::Software, height, options.tone_map))
             .arg("-b:v").arg(bitrate.to_string())
             .arg("-maxrate").arg(bitrate.to_string())
             .arg("-bufsize").arg((bitrate * 2).to_string())
-            .args(["-threads", "2", "-flags", "+cgop", "-sc_threshold", "0", "-force_key_frames", "expr:gte(t,n_forced*4)"]);
+            .args(["-threads", "2", "-flags", "+cgop"]);
+        if options.hevc {
+            command.args(["-x265-params", "pools=2:frame-threads=2:open-gop=0:scenecut=0", "-tag:v", "hvc1"]);
+        } else {
+            command.args(["-sc_threshold", "0"]);
+        }
+        command.args(["-force_key_frames", "expr:gte(t,n_forced*4)"]);
         if options.tone_map {
             command.args(["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]);
         }
         command.args(["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
-            "-hls_playlist_type", "event", "-hls_flags", "temp_file+independent_segments", "-hls_segment_filename"])
-            .arg(dir.join(format!("{name}-seg-%06d.ts")))
+            "-hls_playlist_type", "event", "-hls_flags", "temp_file+independent_segments"]);
+        let ext = if options.hevc { "m4s" } else { "ts" };
+        if options.hevc {
+            command.args(["-hls_segment_type", "fmp4", "-hls_fmp4_init_filename"])
+                .arg(format!("{name}-init.mp4"));
+        }
+        command.arg("-hls_segment_filename")
+            .arg(dir.join(format!("{name}-seg-%06d.{ext}")))
             .arg(dir.join(format!("{name}.m3u8")));
     }
     command
@@ -440,11 +452,16 @@ async fn publish_playlist_if_ready(dir: &Path, options: HlsOptions) -> bool {
         if !tokio::fs::symlink_metadata(path).await.is_ok_and(|m| m.is_file() && m.len() > 0) {
             return false;
         }
+        if options.hevc && !tokio::fs::symlink_metadata(dir.join(format!("{name}-init.mp4"))).await
+            .is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return false;
+        }
     }
     // Budget estimates include AAC and container overhead. Exact peak
     // bandwidth may vary with source content and encoder rate control.
     let bandwidth = |video: i64| (video + 128_000) * 13 / 10;
-    let master = format!("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH={}\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH={}\nhigh.m3u8\n", bandwidth(low_bitrate(options)), bandwidth(options.bitrate));
+    let version = if options.hevc { 7 } else { 6 };
+    let master = format!("#EXTM3U\n#EXT-X-VERSION:{version}\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH={}\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH={}\nhigh.m3u8\n", bandwidth(low_bitrate(options)), bandwidth(options.bitrate));
     tokio::fs::write(dir.join("index.m3u8"), master).await.is_ok()
 }
 
@@ -453,7 +470,7 @@ pub fn variant_playlist(name: &str) -> bool {
 }
 
 pub fn valid_hls_asset(name: &str) -> bool {
-    matches!(name, "index.m3u8" | "init.mp4" | "subtitles.vtt")
+    matches!(name, "index.m3u8" | "init.mp4" | "low-init.mp4" | "high-init.mp4" | "subtitles.vtt")
         || variant_playlist(name) || valid_segment(name)
 }
 
@@ -483,9 +500,12 @@ fn video_filter(encoder: crate::hardware::Encoder, height: i32, tone_map: bool) 
 
 pub fn valid_segment(name: &str) -> bool {
     if let Some(segment) = name.strip_prefix("low-").or_else(|| name.strip_prefix("high-")) {
-        return segment.len() == 13 && segment.starts_with("seg-") && segment.ends_with(".ts")
-            && segment.as_bytes()[4..10].iter().all(u8::is_ascii_digit);
+        return valid_plain_segment(segment);
     }
+    valid_plain_segment(name)
+}
+
+fn valid_plain_segment(name: &str) -> bool {
     name.starts_with("seg-") && (name.len() == 13 && name.ends_with(".ts")
         || name.len() == 14 && name.ends_with(".m4s"))
         && name.as_bytes()[4..10].iter().all(u8::is_ascii_digit)
@@ -695,12 +715,60 @@ mod tests {
         assert!(low.contains("low-seg-000000.ts") && high.contains("high-seg-000000.ts"));
     }
 
+    #[tokio::test]
+    async fn adaptive_hevc_has_aligned_fragmented_variants() {
+        if !matches!(std::process::Command::new("ffmpeg").arg("-version").output(),
+            Ok(output) if output.status.success()) {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("input.mkv");
+        let dir = temp.path().join("hls");
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let status = Command::new("ffmpeg").kill_on_drop(true)
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=854x480:rate=25:duration=5",
+                "-c:v", "libx264", "-threads", "2"]).arg(&input).status().await.unwrap();
+        assert!(status.success());
+        let options = HlsOptions {
+            height: 480, bitrate: 1_500_000, copy_video: false,
+            encoder: crate::hardware::Encoder::Software, hevc: true, adaptive: true,
+            tone_map: false, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
+        };
+        assert!(!publish_playlist_if_ready(&dir, options).await);
+        assert!(tokio::time::timeout(Duration::from_secs(30), hls_command(&input, &dir, options).status()).await.unwrap().unwrap().success());
+        assert!(publish_playlist_if_ready(&dir, options).await);
+        let master = tokio::fs::read_to_string(dir.join("index.m3u8")).await.unwrap();
+        assert!(master.contains("low.m3u8") && master.contains("high.m3u8"));
+        let low = tokio::fs::read_to_string(dir.join("low.m3u8")).await.unwrap();
+        let high = tokio::fs::read_to_string(dir.join("high.m3u8")).await.unwrap();
+        assert_eq!(low.lines().filter(|l| l.starts_with("#EXTINF:")).collect::<Vec<_>>(),
+            high.lines().filter(|l| l.starts_with("#EXTINF:")).collect::<Vec<_>>());
+        assert!(low.contains("low-seg-000000.m4s") && high.contains("high-seg-000000.m4s"));
+        for name in ["low", "high"] {
+            let playlist = tokio::fs::read_to_string(dir.join(format!("{name}.m3u8"))).await.unwrap();
+            assert!(playlist.contains(&format!("#EXT-X-MAP:URI=\"{name}-init.mp4\"")));
+            let probe = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,codec_tag_string,height", "-of", "default=nw=1"])
+                .arg(dir.join(format!("{name}-init.mp4"))).output().await.unwrap();
+            assert!(probe.status.success());
+            let metadata = String::from_utf8_lossy(&probe.stdout);
+            assert!(metadata.lines().any(|l| l == "codec_name=hevc"));
+            assert!(metadata.lines().any(|l| l == "codec_tag_string=hvc1"));
+            let height = if name == "low" { "height=360" } else { "height=480" };
+            assert!(metadata.lines().any(|l| l == height));
+        }
+    }
+
     #[test]
     fn only_generated_segment_names_are_allowed() {
         assert!(valid_segment("seg-000001.ts"));
         assert!(valid_segment("low-seg-000001.ts"));
         assert!(valid_segment("high-seg-000001.ts"));
-        assert!(!valid_segment("low-seg-000001.m4s"));
+        assert!(valid_segment("low-seg-000001.m4s"));
+        assert!(valid_segment("high-seg-000001.m4s"));
+        assert!(!valid_segment("low-high-seg-000001.m4s"));
+        assert!(valid_hls_asset("low-init.mp4"));
+        assert!(valid_hls_asset("high-init.mp4"));
+        assert!(!valid_hls_asset("../high-init.mp4"));
         assert!(!valid_segment("other-seg-000001.ts"));
         assert!(!valid_hls_asset("../low.m3u8"));
         assert!(valid_segment("seg-000001.m4s"));

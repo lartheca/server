@@ -104,8 +104,8 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 			writeProblem(w,400,"Invalid playback options","");return opt,false
 		}
 	}
-	if opt.Adaptive && (opt.Mode != "hls" || (opt.VideoCodec != "" && opt.VideoCodec != "h264")) {
-		writeProblem(w, 400, "Adaptive playback requires H.264 HLS", "")
+	if opt.Adaptive && opt.Mode != "hls" {
+		writeProblem(w, 400, "Adaptive playback requires HLS", "")
 		return opt, false
 	}
 	if opt.SubtitleStreamIndex != nil && (*opt.SubtitleStreamIndex < 0 || *opt.SubtitleStreamIndex == 2147483647 || opt.Mode == "direct_play") {
@@ -182,7 +182,13 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 		request.VideoCodec="h264"
 		if opt.VideoCodec=="hevc"{request.VideoCodec="hevc"}
 		if opt.Mode=="direct_stream"{request.VideoCodec="copy"}
-		if opt.Adaptive { request.VideoCodec = "h264_adaptive" }
+		if opt.Adaptive {
+            if opt.VideoCodec == "hevc" {
+                request.VideoCodec = "hevc_adaptive"
+            } else {
+                request.VideoCodec = "h264_adaptive"
+            }
+        }
 		request.AudioCodec="aac"
 		if opt.AudioStreamIndex != nil {
 			request.AudioStreamIndex = *opt.AudioStreamIndex + 1

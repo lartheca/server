@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Opt-in adaptive HEVC HLS adds two software fMP4 variants with aligned closed GOPs, separate hvc1 initialization files and variant-specific authenticated map rewriting. Hardware adaptive encoding and measured peak bandwidth remain pending.
+
 - Resumed HLS sessions now rebase extracted WebVTT timestamps to the requested source offset, discard expired cues and clip cues overlapping the start. Inline karaoke timestamps remain unsupported for resumed sessions.
 
 - HLS checks the combined cache footprint again on process completion, fails closed when the cache cannot be inspected, and reports a terminal job as HTTP 410 instead of indefinitely asking clients to retry. The single session slot remains reserved until cleanup to bound retained output.

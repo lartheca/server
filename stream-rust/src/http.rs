@@ -206,8 +206,10 @@ async fn hls_asset(
         }
         let mut playlist = String::new();
         for line in raw.lines() {
-            if line == "#EXT-X-MAP:URI=\"init.mp4\"" {
-                playlist.push_str("#EXT-X-MAP:URI=\"init.mp4?token=");
+            if let Some(init) = allowed_init_map(&asset, line) {
+                playlist.push_str("#EXT-X-MAP:URI=\"");
+                playlist.push_str(init);
+                playlist.push_str("?token=");
                 playlist.push_str(&token);
                 playlist.push('"');
             } else if line.starts_with("#EXT-X-MAP:") || line.starts_with("#EXT-X-KEY:") {
@@ -242,6 +244,15 @@ async fn hls_asset(
         .header(header::CONTENT_LENGTH, meta.len())
         .body(if method == Method::HEAD { Body::empty() } else { Body::from_stream(ReaderStream::new(file)) })
         .unwrap()
+}
+
+fn allowed_init_map(asset: &str, line: &str) -> Option<&'static str> {
+    match (asset, line) {
+        ("index.m3u8", "#EXT-X-MAP:URI=\"init.mp4\"") => Some("init.mp4"),
+        ("low.m3u8", "#EXT-X-MAP:URI=\"low-init.mp4\"") => Some("low-init.mp4"),
+        ("high.m3u8", "#EXT-X-MAP:URI=\"high-init.mp4\"") => Some("high-init.mp4"),
+        _ => None,
+    }
 }
 
 fn content_type(path: &std::path::Path) -> &'static str {
@@ -306,6 +317,15 @@ mod tests {
 
     fn get(uri: &str) -> axum::http::request::Builder {
         Request::builder().uri(uri)
+    }
+
+    #[test]
+    fn init_maps_are_bound_to_their_variant() {
+        assert_eq!(allowed_init_map("index.m3u8", "#EXT-X-MAP:URI=\"init.mp4\""), Some("init.mp4"));
+        assert_eq!(allowed_init_map("low.m3u8", "#EXT-X-MAP:URI=\"low-init.mp4\""), Some("low-init.mp4"));
+        assert_eq!(allowed_init_map("high.m3u8", "#EXT-X-MAP:URI=\"high-init.mp4\""), Some("high-init.mp4"));
+        assert_eq!(allowed_init_map("low.m3u8", "#EXT-X-MAP:URI=\"high-init.mp4\""), None);
+        assert_eq!(allowed_init_map("low.m3u8", "#EXT-X-MAP:URI=\"../low-init.mp4\""), None);
     }
 
     #[tokio::test]

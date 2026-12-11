@@ -86,7 +86,7 @@ paths:
               properties:
                 mode: { type: string, enum: [direct_play, direct_stream, hls, auto], default: direct_play }
                 video_codec: { type: string, enum: [h264, hevc], default: h264, description: Explicit HLS output codec. HEVC uses fragmented MP4. }
-                adaptive: { type: boolean, default: false, description: Explicit HLS H.264 only. Produces two aligned MPEG-TS variants at 360p and the requested height (480p or greater). Requires a source of at least 480p and max_bitrate_bps of at least 1500000. }
+                adaptive: { type: boolean, default: false, description: Explicit HLS H.264 or HEVC. Produces two aligned MPEG-TS (H.264) or fragmented MP4 (HEVC) variants at 360p and the requested height (480p or greater). Requires a source of at least 480p and max_bitrate_bps of at least 1500000. }
                 start_position_ms: { type: integer, format: int64, minimum: 0, default: 0, description: Start transcoding at this offset in milliseconds. Nonzero offsets require hls or auto with transcoding; Direct Play seeking is handled by the player. }
                 subtitle_stream_index: { type: integer, minimum: 0, maximum: 2147483646, description: Absolute text subtitle stream index from probe. HLS, direct_stream or auto. The selected track is returned as a separate authenticated WebVTT resource relative to the requested playback start. }
                 audio_stream_index: { type: integer, minimum: 0, maximum: 2147483646, description: Absolute audio stream index returned by probe. Supported in direct_stream, hls and auto; omitted selects the first audio track. Auto uses HLS to honor explicit selection. }

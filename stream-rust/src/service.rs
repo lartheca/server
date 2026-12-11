@@ -113,7 +113,7 @@ impl EngineService for Engine {
         let id = match mode {
             Mode::DirectPlay => self.sessions.open(req.streaming_token, path, mode).await,
             Mode::Hls => {
-                if !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy" | "h264_adaptive")
+                if !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy" | "h264_adaptive" | "hevc_adaptive")
                     || !matches!(req.audio_codec.as_str(), "" | "aac") {
                     return Err(Status::invalid_argument("unsupported HLS options"));
                 }
@@ -124,8 +124,8 @@ impl EngineService for Engine {
                 let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
                 let subtitle_stream_index = selected_subtitle_index(req.subtitle_stream_index, &info)?;
                 let tone_map = first.is_some_and(|s| s.hdr);
-                let hevc = req.video_codec == "hevc";
-                let adaptive = req.video_codec == "h264_adaptive";
+                let hevc = matches!(req.video_codec.as_str(), "hevc" | "hevc_adaptive");
+                let adaptive = matches!(req.video_codec.as_str(), "h264_adaptive" | "hevc_adaptive");
                 if adaptive && (!first.is_some_and(|s| s.height >= 480) || req.max_height < 480 || req.max_bitrate_bps < 1_500_000) {
                     return Err(Status::invalid_argument("adaptive HLS requires at least 480p and 1500000 bps"));
                 }

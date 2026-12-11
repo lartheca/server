@@ -91,10 +91,11 @@ func TestAdaptivePlaybackOptions(t *testing.T) {
     for _, tc := range []struct{ body string; ok bool }{
         {`{"mode":"hls","adaptive":true}`, true},
         {`{"mode":"hls","adaptive":true,"video_codec":"h264","max_height":480}`, true},
-        {`{"mode":"hls","adaptive":true,"video_codec":"hevc"}`, false},
+        {`{"mode":"hls","adaptive":true,"video_codec":"hevc"}`, true},
         {`{"mode":"hls","adaptive":true,"max_height":360}`, false},
         {`{"mode":"hls","adaptive":true,"max_bitrate_bps":1000000}`, false},
         {`{"mode":"direct_stream","adaptive":true}`, false},
+        {`{"mode":"hls","adaptive":true,"video_codec":"av1"}`, false},
     } {
         w := httptest.NewRecorder()
         got, ok := readPlaybackOptions(w, httptest.NewRequest("POST", "/playback", strings.NewReader(tc.body)))
