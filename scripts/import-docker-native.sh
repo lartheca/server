@@ -5,7 +5,7 @@ umask 077
 
 fail() { echo "$*" >&2; exit 1; }
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
-command -v sqlite3 >/dev/null 2>&1 || fail "sqlite3 is required."
+command -v python3 >/dev/null 2>&1 || fail "Python 3 is required (brew install python)."
 command -v docker >/dev/null 2>&1 || fail "Docker CLI is required to verify that the source container is stopped."
 running="$(docker inspect -f '{{.State.Running}}' lartheca 2>/dev/null)" ||
     fail "Cannot verify source container. Stop (do not remove) the lartheca container first."
@@ -61,37 +61,9 @@ for key in iroh.key provider-vault.key; do
 done
 
 stage="$(mktemp -d "$state/.import.XXXXXXXX")"
-# SQLite's backup API includes committed WAL data. Never copy a live DB file
-# or its WAL by hand. The source is opened read-only.
-(cd "$stage" && sqlite3 -batch -bail -readonly "$source/lartheca.db" '.backup lartheca.db')
+echo "Copying and validating the stopped Docker SQLite database..."
+python3 "$root/scripts/import-native-db.py" "$source/lartheca.db" "$stage/lartheca.db" "$media"
 db="$stage/lartheca.db"
-[ "$(sqlite3 -batch -bail "$db" 'PRAGMA integrity_check;')" = ok ] ||
-    fail "Source database integrity check failed."
-
-# Known schema versions only: a newer schema could contain additional paths.
-unknown="$(sqlite3 -batch -bail "$db" "SELECT count(*) FROM schema_migrations WHERE version NOT IN ('0001_init','0002_access','0003_appearance','0004_appearance_assets','0005_library_configuration');")"
-[ "$unknown" = 0 ] || fail "Unsupported newer database schema."
-invalid="$(sqlite3 -batch -bail "$db" "
-SELECT count(*) FROM (
-    SELECT path FROM library_paths UNION ALL SELECT path FROM media_files
-) WHERE substr(path,1,7) <> '/media/' OR length(path) <= 7
-    OR instr(path, '//') > 0 OR instr(path || '/', '/../') > 0
-    OR instr(path || '/', '/./') > 0 OR substr(path,-1) = '/';")"
-[ "$invalid" = 0 ] || fail "Catalogue contains paths outside the supported canonical /media/ layout."
-
-# Encode the absolute host path as hex, so quotes or spaces in directory names
-# cannot alter SQL syntax. Only the leading /media prefix is replaced.
-media_hex="$(printf '%s' "$media" | od -An -v -tx1 | tr -d '[:space:]')"
-sqlite3 -batch -bail "$db" "
-PRAGMA foreign_keys=ON;
-BEGIN IMMEDIATE;
-UPDATE library_paths SET path=CAST(X'$media_hex' AS TEXT) || substr(path,7);
-UPDATE media_files SET path=CAST(X'$media_hex' AS TEXT) || substr(path,7);
-COMMIT;"
-[ "$(sqlite3 -batch -bail "$db" 'PRAGMA integrity_check;')" = ok ] ||
-    fail "Imported database integrity check failed."
-[ -z "$(sqlite3 -batch -bail "$db" 'PRAGMA foreign_key_check;')" ] ||
-    fail "Imported database has invalid foreign keys."
 
 # Preserve identity and vault together with the database, without exposing keys.
 cp "$source/iroh.key" "$source/provider-vault.key" "$stage/"
@@ -102,7 +74,6 @@ if [ -L "$source/uploads" ]; then
 fi
 if [ -d "$source/uploads" ]; then
     if [ -n "$(find "$source/uploads" -name '*.json' -print -quit)" ]; then
-        command -v python3 >/dev/null 2>&1 || fail "python3 is required to import existing upload journals (brew install python)."
         python3 "$root/scripts/remap-upload-journals.py" "$source/uploads" "$stage/uploads" "$media"
     fi
 fi

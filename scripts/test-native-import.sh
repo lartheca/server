@@ -61,6 +61,19 @@ sqlite3 "$db" "UPDATE media_files SET path='/media/Movies/a.mkv';"
 mkdir -p "$fixture/native/.native.lock"
 reject
 rmdir "$fixture/native/.native.lock"
+# Simulate a stopped process with committed changes still in the WAL.
+python3 - "$db" <<'PY'
+import os
+import sqlite3
+import sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("PRAGMA journal_mode=WAL")
+conn.execute("PRAGMA wal_autocheckpoint=0")
+conn.execute("UPDATE profile_progress SET position=54321")
+conn.commit()
+os._exit(0)
+PY
+test -s "$db-wal"
 # Completed and pending journals are copied with remapped paths and no
 # changes to the source journal or media bytes.
 command -v python3 >/dev/null 2>&1 || { echo "python3 required" >&2; exit 1; }
@@ -83,7 +96,7 @@ copied="$fixture/native/config/lartheca.db"
 media="$(cd "$LARTHECA_NATIVE_MEDIA_DIR" && pwd -P)"
 [ "$(sqlite3 "$copied" 'SELECT path FROM library_paths;')" = "$media/Movies" ]
 [ "$(sqlite3 "$copied" 'SELECT path FROM media_files;')" = "$media/Movies/a.mkv" ]
-[ "$(sqlite3 "$copied" 'SELECT position FROM profile_progress;')" = 12345 ]
+[ "$(sqlite3 "$copied" 'SELECT position FROM profile_progress;')" = 54321 ]
 [ "$(sqlite3 "$db" 'SELECT path FROM media_files;')" = /media/Movies/a.mkv ]
 cmp "$fixture/source/iroh.key" "$fixture/native/config/iroh.key"
 cmp "$fixture/source/provider-vault.key" "$fixture/native/config/provider-vault.key"
