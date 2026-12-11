@@ -131,6 +131,7 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("GET /api/v1/admin/accounts/{accountId}/private-access", s.privateAccountGrant)
 		mux.HandleFunc("PUT /api/v1/admin/accounts/{accountId}/private-access", s.privateAccountGrant)
 		mux.HandleFunc("GET /api/v1/profile/private-access", s.privateAccess)
+		mux.HandleFunc("POST /api/v1/profile/private-unlock/{action}", s.privateUnlock)
 		mux.HandleFunc("PUT /api/v1/profiles/{profileId}/private-access", s.privateProfileGrant)
 		mux.HandleFunc("PUT /api/v1/profile/home-preferences", s.profileHomePreferences)
 		mux.HandleFunc("GET /api/v1/profiles", s.listProfiles)
