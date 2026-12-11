@@ -1,0 +1,78 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestArrConfigurationRequiresOptIn(t *testing.T) {
+	t.Setenv("LARTHECA_RADARR_URL", "http://127.0.0.1:7878")
+	t.Setenv("LARTHECA_RADARR_API_KEY", "test-credential")
+	t.Setenv("LARTHECA_RADARR_ROOT_FOLDER", "/media/films")
+	t.Setenv("LARTHECA_RADARR_QUALITY_PROFILE_ID", "3")
+	t.Setenv("LARTHECA_ACQUISITIONS_ENABLED", "false")
+	cfg, err := configuredArr("radarr")
+	if err != nil || cfg.canRequest() {
+		t.Fatalf("disabled: %v", err)
+	}
+	t.Setenv("LARTHECA_ACQUISITIONS_ENABLED", "true")
+	cfg, err = configuredArr("radarr")
+	if err != nil || !cfg.canRequest() {
+		t.Fatalf("explicit configuration: %v", err)
+	}
+	t.Setenv("LARTHECA_RADARR_QUALITY_PROFILE_ID", "0")
+	cfg, err = configuredArr("radarr")
+	if err != nil || cfg.canRequest() {
+		t.Fatalf("missing quality profile: %v", err)
+	}
+	t.Setenv("LARTHECA_ARR_ALLOW_HTTP", "false")
+	t.Setenv("LARTHECA_RADARR_URL", "http://example.test")
+	if _, err := configuredArr("radarr"); err == nil {
+		t.Fatal("unencrypted non-loopback origin accepted without opt-in")
+	}
+	t.Setenv("LARTHECA_RADARR_URL", "https://example.test/?api_key=bad")
+	if _, err := configuredArr("radarr"); err == nil {
+		t.Fatal("query-bearing origin accepted")
+	}
+}
+
+func TestArrStatusUsesConfiguredPrefixAndHeader(t *testing.T) {
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/arr/api/v1/system/status" ||
+			r.Header.Get("X-Api-Key") != "test-credential" || r.URL.RawQuery != "" {
+			t.Error("unexpected provider request")
+			w.WriteHeader(400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "2.0"})
+	}))
+	defer service.Close()
+	t.Setenv("LARTHECA_PROWLARR_URL", service.URL+"/arr")
+	t.Setenv("LARTHECA_PROWLARR_API_KEY", "test-credential")
+	cfg, err := configuredArr("prowlarr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]string
+	if err := cfg.api(context.Background(), http.MethodGet, "/system/status", nil, nil, &out); err != nil || out["version"] != "2.0" {
+		t.Fatalf("status: %v", err)
+	}
+}
+
+func TestTrailerSelection(t *testing.T) {
+	videos := []tmdbVideo{
+		{Site: "YouTube", Type: "Teaser", Key: "aaaaaaaaaaa", Official: true, Language: "fr"},
+		{Site: "YouTube", Type: "Trailer", Key: "bbbbbbbbbbb", Official: true, Language: "en"},
+		{Site: "YouTube", Type: "Trailer", Key: "ccccccccccc", Official: true, Language: "fr"},
+		{Site: "YouTube", Type: "Trailer", Key: "../invalid!", Official: true, Language: "fr"},
+	}
+	if got := selectTrailer(videos, "fr"); got != "ccccccccccc" {
+		t.Fatalf("trailer key: %q", got)
+	}
+	if got := selectTrailer(videos[:1], "fr"); got != "" {
+		t.Fatal("teaser selected instead of trailer")
+	}
+}
