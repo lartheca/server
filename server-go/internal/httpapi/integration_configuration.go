@@ -17,14 +17,14 @@ import (
 )
 
 type integrationInput struct {
-	URL            string `json:"url"`
-	Credential     string `json:"credential"`
-	Username       string `json:"username,omitempty"`
-	Root           string `json:"root_folder,omitempty"`
-	Quality        int    `json:"quality_profile_id,omitempty"`
-	AllowHTTP      bool   `json:"allow_private_http"`
-	EnableRequests bool   `json:"enable_requests"`
-	MaxResolution  int    `json:"max_resolution,omitempty"`
+	URL            string                  `json:"url"`
+	Credential     string                  `json:"credential"`
+	Username       string                  `json:"username,omitempty"`
+	Root           string                  `json:"root_folder,omitempty"`
+	Quality        int                     `json:"quality_profile_id,omitempty"`
+	AllowHTTP      bool                    `json:"allow_private_http"`
+	EnableRequests bool                    `json:"enable_requests"`
+	MaxResolution  int                     `json:"max_resolution,omitempty"`
 	LanguagePolicy *downloadLanguagePolicy `json:"language_policy,omitempty"`
 }
 
