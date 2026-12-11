@@ -114,6 +114,10 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 400, "Invalid media identifier", "")
 		return
 	}
+	if !s.discoveryLibraryAvailable(r.Context(), session, unlock[0], kind) {
+		writeProblem(w, 403, "No accessible library for this media kind", "")
+		return
+	}
 	nonce, encrypted, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now())
 	if errors.Is(err, store.ErrSessionDenied) {
 		writeProblem(w, 403, "Discovery denied", "")
@@ -176,7 +180,7 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 503, "Details unavailable", "")
 		return
 	}
-	if _, _, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now()); err != nil {
+	if _, _, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now()); err != nil || !s.discoveryLibraryAvailable(r.Context(), session, unlock[0], kind) {
 		writeProblem(w, 403, "Profile authorization changed", "")
 		return
 	}
