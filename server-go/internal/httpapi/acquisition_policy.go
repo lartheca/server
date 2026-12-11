@@ -26,13 +26,15 @@ type automaticQualityItem struct {
 }
 
 type automaticQualityProfile struct {
-	Language *struct { ID int `json:"id"` } `json:"language"`
-	MinFormatScore int `json:"minFormatScore"`
-	FormatItems []acquisitionFormatScore `json:"formatItems"`
-	ID      int                    `json:"id"`
-	Cutoff  int                    `json:"cutoff"`
-	Upgrade bool                   `json:"upgradeAllowed"`
-	Items   []automaticQualityItem `json:"items"`
+	Language *struct {
+		ID int `json:"id"`
+	} `json:"language"`
+	MinFormatScore int                      `json:"minFormatScore"`
+	FormatItems    []acquisitionFormatScore `json:"formatItems"`
+	ID             int                      `json:"id"`
+	Cutoff         int                      `json:"cutoff"`
+	Upgrade        bool                     `json:"upgradeAllowed"`
+	Items          []automaticQualityItem   `json:"items"`
 }
 
 // Score actual enabled qualities rather than assuming a profile name or ID.
@@ -105,7 +107,10 @@ func bestLanguageAcquisitionProfile(profiles []automaticQualityProfile, ceiling 
 		if policy.Priority == "language" {
 			rank += int64(languageRank) * 1000000000000
 		} else {
-			rank = rank*4 + int64(languageRank)
+			rank = int64(maximum)*1000000 + int64(languageRank)*100000 + int64(cutoff)*2
+			if profile.Upgrade {
+				rank++
+			}
 		}
 		if rank > bestRank || (rank == bestRank && profile.ID < bestID) {
 			bestID, bestRank = profile.ID, rank
@@ -238,8 +243,8 @@ func (s *Server) downloadPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var policy struct {
-		Enabled       *bool `json:"enabled"`
-		MaxResolution int   `json:"max_resolution"`
+		Enabled        *bool                   `json:"enabled"`
+		MaxResolution  int                     `json:"max_resolution"`
 		LanguagePolicy *downloadLanguagePolicy `json:"language_policy"`
 	}
 	if !decodeAccess(w, r, &policy) {
