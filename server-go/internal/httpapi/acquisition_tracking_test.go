@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -101,5 +102,30 @@ func TestAcquisitionETARejectsSentinels(t *testing.T) {
 	row := acquisitionQueueRow{ETA: now.Add(351 * 24 * time.Hour).Format(time.RFC3339), TimeLeft: "01:02:03"}
 	if seconds, ok := queueETA(row, now); !ok || seconds != 3723 {
 		t.Fatalf("valid fallback ETA lost: %v, %v", seconds, ok)
+	}
+}
+
+func TestAcquisitionWarningIsScopedAndSanitized(t *testing.T) {
+	var rows []acquisitionQueueRow
+	if err := json.Unmarshal([]byte(`[
+		{"id":1,"movieId":42,"status":"warning","size":1000,"sizeleft":1000,"statusMessages":[{"messages":["Permission denied: /private/secret"]}]},
+		{"id":2,"movieId":99,"status":"warning","errorMessage":"No space left"}
+	]`), &rows); err != nil {
+		t.Fatal(err)
+	}
+	out := summarizeAcquisitionQueue(rows, "radarr", 42, time.Now())
+	if out["warning_code"] != "storage_permission" {
+		t.Fatalf("unexpected warning: %+v", out)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "/private/secret") {
+		t.Fatal("private provider message leaked")
+	}
+	rows[0].StatusMessages = nil
+	if got := acquisitionWarning(rows[0]); got != "unknown" {
+		t.Fatalf("unexpected fallback: %s", got)
 	}
 }
