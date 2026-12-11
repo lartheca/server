@@ -64,7 +64,7 @@ func qualityScore(item automaticQualityItem) (int, bool) {
 }
 
 func bestAcquisitionProfile(profiles []automaticQualityProfile, ceiling int) int {
-	bestID, bestRank := 0, -1
+	bestID, bestRank := 0, int64(-1)
 	for _, profile := range profiles {
 		maximum, cutoff := 0, 0
 		known := true
@@ -83,7 +83,7 @@ func bestAcquisitionProfile(profiles []automaticQualityProfile, ceiling int) int
 		if profile.ID <= 0 || maximum == 0 || (ceiling > 0 && (!known || maximum/10 > ceiling)) {
 			continue
 		}
-		rank := maximum*100000 + cutoff
+		rank := int64(maximum)*100000 + int64(cutoff)
 		if profile.Upgrade {
 			rank++
 		}
@@ -98,7 +98,7 @@ func normalizedArrPath(p string) string {
 	return path.Clean(strings.ReplaceAll(p, "\\", "/"))
 }
 
-func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context) (arrConfig, error) {
+func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPaths []string) (arrConfig, error) {
 	var folders []struct {
 		Path string `json:"path"`
 	}
@@ -118,6 +118,20 @@ func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context) (arrConfig,
 	root := ""
 	if cfg.root != "" {
 		root = roots[normalizedArrPath(cfg.root)]
+	}
+	if root == "" {
+		matches := map[string]string{}
+		for _, candidate := range libraryPaths {
+			normalized := normalizedArrPath(candidate)
+			if value, ok := roots[normalized]; ok {
+				matches[normalized] = value
+			}
+		}
+		if len(matches) == 1 {
+			for _, value := range matches {
+				root = value
+			}
+		}
 	}
 	if root == "" && len(roots) == 1 {
 		for _, value := range roots {
