@@ -654,7 +654,7 @@ paths:
         - name: providerId
           in: path
           required: true
-          schema: { type: string, enum: [tmdb, fanart] }
+          schema: { type: string, enum: [tmdb, fanart, stashdb] }
         - name: X-Lartheca-Profile-Unlock
           in: header
           required: true
@@ -679,7 +679,7 @@ paths:
       - name: providerId
         in: path
         required: true
-        schema: { type: string, enum: [tmdb, fanart] }
+        schema: { type: string, enum: [tmdb, fanart, stashdb] }
       - name: X-Lartheca-Profile-Unlock
         in: header
         required: true
@@ -1564,7 +1564,7 @@ paths:
       - name: service
         in: path
         required: true
-        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent] }
+        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
       - name: X-Lartheca-Profile-Unlock
         in: header
         required: true
@@ -1643,7 +1643,7 @@ paths:
       - name: service
         in: path
         required: true
-        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent] }
+        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
       - name: X-Lartheca-Profile-Unlock
         in: header
         required: true
@@ -1873,7 +1873,7 @@ paths:
         - name: service
           in: path
           required: true
-          schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent] }
+          schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
         - name: X-Lartheca-Profile-Unlock
           in: header
           required: true
