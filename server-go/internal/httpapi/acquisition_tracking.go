@@ -23,6 +23,10 @@ type acquisitionQueueRow struct {
 	Left               *float64 `json:"sizeleft"`
 	ETA                string   `json:"estimatedCompletionTime"`
 	TimeLeft           string   `json:"timeleft"`
+	StatusMessages []struct {
+		Messages []string `json:"messages"`
+	} `json:"statusMessages"`
+	ErrorMessage string `json:"errorMessage"`
 }
 
 func queueState(row acquisitionQueueRow) string {
@@ -44,6 +48,39 @@ func queueState(row acquisitionQueueRow) string {
 	default:
 		return "queue_unknown"
 	}
+}
+
+// Map provider diagnostics to fixed categories rather than exposing raw
+// messages, which may contain local paths, release names or credentials.
+func acquisitionWarning(row acquisitionQueueRow) string {
+	switch queueState(row) {
+	case "attention", "failed", "import_blocked":
+	default:
+		return ""
+	}
+	if row.Status == "downloadClientUnavailable" {
+		return "client_unavailable"
+	}
+	messages := []string{row.ErrorMessage}
+	for _, group := range row.StatusMessages {
+		messages = append(messages, group.Messages...)
+	}
+	for _, message := range messages {
+		m := strings.ToLower(message)
+		switch {
+		case strings.Contains(m, "no space left") || strings.Contains(m, "not enough free space") || strings.Contains(m, "disk full") || strings.Contains(m, "insufficient disk space"):
+			return "storage_full"
+		case strings.Contains(m, "permission denied") || strings.Contains(m, "access denied") || strings.Contains(m, "access to the path") && strings.Contains(m, "denied"):
+			return "storage_permission"
+		case strings.Contains(m, "path does not exist") || strings.Contains(m, "path is not accessible") || strings.Contains(m, "no files found are eligible for import"):
+			return "storage_or_import_path"
+		case strings.Contains(m, "download client is unavailable") || strings.Contains(m, "unable to connect to download client"):
+			return "client_unavailable"
+		case strings.Contains(m, "stalled") || strings.Contains(m, "no peers") || strings.Contains(m, "no seeds"):
+			return "transfer_stalled"
+		}
+	}
+	return "unknown"
 }
 
 // Long sentinel ETAs from download clients are not meaningful predictions.
@@ -84,6 +121,7 @@ func summarizeAcquisitionQueue(rows []acquisitionQueueRow, service string, id in
 	out := map[string]any{}
 	ranks := map[string]int{"queue_unknown": 1, "queued": 2, "paused": 3, "importing": 4, "downloading": 5, "attention": 6, "import_blocked": 7, "failed": 8}
 	state := ""
+	warning := ""
 	seen := map[string]bool{}
 	var size, left, longestETA, estimatedRate float64
 	knownSize, knownETA := true, true
@@ -95,6 +133,9 @@ func summarizeAcquisitionQueue(rows []acquisitionQueueRow, service string, id in
 		next := queueState(row)
 		if ranks[next] > ranks[state] {
 			state = next
+			warning = acquisitionWarning(row)
+		} else if next == state && (warning == "" || warning == "unknown") {
+			warning = acquisitionWarning(row)
 		}
 		key := strings.ToLower(strings.TrimSpace(row.DownloadID))
 		if key == "" {
@@ -131,6 +172,9 @@ func summarizeAcquisitionQueue(rows []acquisitionQueueRow, service string, id in
 		return out
 	}
 	out["stage"], out["active_transfers"] = state, count
+	if warning != "" {
+		out["warning_code"] = warning
+	}
 	if knownSize && size > 0 {
 		out["progress"] = (size - left) / size
 		out["size_bytes"], out["remaining_bytes"] = size, left
