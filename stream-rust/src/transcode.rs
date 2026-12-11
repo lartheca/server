@@ -25,6 +25,7 @@ pub async fn start(
     height: i32,
     bitrate: i64,
     copy_video: bool,
+    encoder: crate::hardware::Encoder,
 ) -> anyhow::Result<Arc<HlsJob>> {
     let permit = slots.try_acquire_owned()?;
     if !copy_video {
@@ -54,15 +55,18 @@ pub async fn start(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"])
-        .arg("-i").arg(input)
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
+    if !copy_video { encoder.init(&mut command); }
+    command.arg("-i").arg(input)
         .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1"])
         ;
     if copy_video {
         command.args(["-c:v", "copy"]);
     } else {
-        command.args(["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
-        .arg("-vf").arg(format!("scale=-2:min(ih\\,{height})"))
+        command.args(["-c:v", encoder.codec()]);
+        if encoder == crate::hardware::Encoder::Software { command.args(["-preset", "veryfast"]); }
+        command
+        .arg("-vf").arg(encoder.filter(&format!("scale=-2:min(ih\\,{height})")))
         .arg("-b:v").arg(bitrate.to_string())
         .arg("-maxrate").arg(bitrate.to_string())
         .arg("-bufsize").arg((bitrate * 2).to_string())
