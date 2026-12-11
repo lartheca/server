@@ -49,3 +49,24 @@ func TestAutomaticTMDBSeriesOriginalTitle(t *testing.T) {
 		t.Fatalf("original series title: %+v", got)
 	}
 }
+
+func TestAutomaticTMDBScannerPunctuation(t *testing.T) {
+	adult := false
+	for _, tt := range []struct {
+		local, title, original, date string
+		year int
+		id int64
+	}{
+		{"Avengers - Endgame", "Avengers : Endgame", "Avengers: Endgame", "2019-04-24", 2019, 299534},
+		{"Venom", "Venom", "Venom", "2018-10-03", 2018, 335983},
+		{"Thor - Love and Thunder", "Thor : Love and Thunder", "Thor: Love and Thunder", "2022-07-06", 2022, 616037},
+	} {
+		item := store.CatalogItem{Kind: "movie", Title: tt.local, Year: &tt.year}
+		page := automaticTMDBPage{Page: 1, TotalPages: 1, Results: []automaticTMDBResult{
+			{ID: tt.id, Adult: &adult, Title: tt.title, OriginalTitle: tt.original, ReleaseDate: tt.date},
+		}}
+		if got := chooseAutomaticTMDB(item, page, "fr"); got == nil || got.ID != tt.id {
+			t.Errorf("%s: automatic match failed: %+v", tt.local, got)
+		}
+	}
+}
