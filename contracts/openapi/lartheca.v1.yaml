@@ -1163,6 +1163,69 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /profile/home-preferences:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getHomePreferences
+      summary: Read the unlocked profile's home layout preferences
+      responses:
+        "200":
+          description: Saved home layout and carousel preference
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sections, hidden, autoplay_hero]
+                properties:
+                  sections:
+                    type: array
+                    minItems: 4
+                    maxItems: 4
+                    uniqueItems: true
+                    items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                  hidden:
+                    type: array
+                    maxItems: 4
+                    uniqueItems: true
+                    items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                  autoplay_hero: { type: boolean, default: false }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [auth]
+      operationId: setHomePreferences
+      summary: Save the unlocked profile's home layout preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sections, hidden, autoplay_hero]
+              properties:
+                sections:
+                  type: array
+                  minItems: 4
+                  maxItems: 4
+                  uniqueItems: true
+                  items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                hidden:
+                  type: array
+                  maxItems: 4
+                  uniqueItems: true
+                  items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                autoplay_hero: { type: boolean, default: false }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /profiles/{profileId}/unlock:
     post:
       tags: [profiles]
