@@ -26,6 +26,8 @@ func (s *Store) SetTMDBMetadata(ctx context.Context, session DeviceSession, unlo
     args, err := providerAdminArgs(session, unlock, now)
     if err != nil { return err }
     var update string
+    objectGuard := "json_type(external_ids)='object' AND json_type(metadata)='object'"
+    if s.dialect == Postgres { objectGuard = "jsonb_typeof(external_ids)='object' AND jsonb_typeof(metadata)='object'" }
     values := []any{}
     if snapshot == nil {
         if s.dialect == Postgres {
@@ -42,7 +44,7 @@ func (s *Store) SetTMDBMetadata(ctx context.Context, session DeviceSession, unlo
         } else {
             update = "external_ids=json_set(external_ids,'$.tmdb',json(?)), metadata=json_set(metadata,'$.tmdb',json(?))"
         }
-        values = append(values, strconv.FormatInt(snapshot.ID,10), string(raw))
+        values = append(values, strconv.Quote(strconv.FormatInt(snapshot.ID,10)), string(raw))
     }
     values = append(values, timeArg(now), id, kind, true, false, session.UserID)
     values = append(values, args...)
@@ -51,7 +53,7 @@ func (s *Store) SetTMDBMetadata(ctx context.Context, session DeviceSession, unlo
         AND EXISTS (SELECT 1 FROM libraries l JOIN library_grants g ON g.library_id=l.id
             WHERE l.id=media_items.library_id AND l.enabled=? AND l.is_restricted=?
             AND l.universe<>'adult' AND l.media_type IN ('movies','series') AND g.user_id=?)
-        AND `+providerAdminGuard), values...)
+        AND `+objectGuard+` AND `+providerAdminGuard), values...)
     if err != nil { return err }
     n, err := result.RowsAffected()
     if err == nil && n != 1 { return ErrLibraryNotFound }
