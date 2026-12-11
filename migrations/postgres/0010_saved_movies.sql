@@ -6,6 +6,6 @@ CREATE TABLE profile_saved_movies (
     poster_path TEXT NOT NULL,
     favorite BOOLEAN NOT NULL DEFAULT FALSE,
     watchlist BOOLEAN NOT NULL DEFAULT FALSE,
-    updated_at TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (profile_id, tmdb_id)
 );
