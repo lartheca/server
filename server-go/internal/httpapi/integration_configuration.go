@@ -230,6 +230,17 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 		writeProblem(w, 503, "Integration connection failed", "")
 		return
 	}
+	if in.EnableRequests {
+		options, err := cfg.acquisitionOptions(ctx)
+		if err != nil {
+			writeProblem(w, 503, "Acquisition choices unavailable", "")
+			return
+		}
+		if !options.contains(in.Root, in.Quality) {
+			writeProblem(w, 400, "Select an existing root folder and quality profile", "")
+			return
+		}
+	}
 	if r.Method == http.MethodPost {
 		w.WriteHeader(204)
 		return
@@ -384,4 +395,94 @@ func (cfg arrConfig) qbitStatus(ctx context.Context) (map[string]any, error) {
 // A missing encrypted record is an ordinary unconfigured state.
 func integrationMissing(err error) bool {
 	return errors.Is(err, sql.ErrNoRows) || errors.Is(err, errArrConfig)
+}
+
+type acquisitionQuality struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type acquisitionOptions struct {
+	RootFolders     []string             `json:"root_folders"`
+	QualityProfiles []acquisitionQuality `json:"quality_profiles"`
+}
+
+func (cfg arrConfig) acquisitionOptions(ctx context.Context) (acquisitionOptions, error) {
+	out := acquisitionOptions{RootFolders: []string{}, QualityProfiles: []acquisitionQuality{}}
+	var folders []struct {
+		Path string `json:"path"`
+	}
+	var profiles []acquisitionQuality
+	if cfg.service != "radarr" && cfg.service != "sonarr" {
+		return out, errArrConfig
+	}
+	if err := cfg.api(ctx, http.MethodGet, "/rootfolder", nil, nil, &folders); err != nil {
+		return out, err
+	}
+	if err := cfg.api(ctx, http.MethodGet, "/qualityprofile", nil, nil, &profiles); err != nil {
+		return out, err
+	}
+	for _, folder := range folders {
+		if folder.Path != "" && len(folder.Path) <= 1024 && !strings.ContainsAny(folder.Path, "\r\n\x00") {
+			out.RootFolders = append(out.RootFolders, folder.Path)
+		}
+	}
+	for _, profile := range profiles {
+		if profile.ID > 0 && profile.Name != "" && len(profile.Name) <= 256 {
+			out.QualityProfiles = append(out.QualityProfiles, profile)
+		}
+	}
+	return out, nil
+}
+
+func (o acquisitionOptions) contains(root string, quality int) bool {
+	foundRoot, foundQuality := false, false
+	for _, folder := range o.RootFolders {
+		foundRoot = foundRoot || root == folder
+	}
+	for _, profile := range o.QualityProfiles {
+		foundQuality = foundQuality || quality == profile.ID
+	}
+	return foundRoot && foundQuality
+}
+
+func (s *Server) integrationOptions(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.mainSession(w, r)
+	if !ok {
+		return
+	}
+	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
+	service := r.PathValue("service")
+	if service != "radarr" && service != "sonarr" {
+		writeProblem(w, 404, "Unknown acquisition integration", "")
+		return
+	}
+	if _, err := s.store.ProviderCredentialStatus(r.Context(), session, unlock, "tmdb", time.Now()); err != nil {
+		providerError(w, err)
+		return
+	}
+	cfg, err := s.integrationConfig(r.Context(), session, unlock, service)
+	if err != nil {
+		writeProblem(w, 503, "Integration unavailable", "")
+		return
+	}
+	select {
+	case providerTestSlots <- struct{}{}:
+		defer func() { <-providerTestSlots }()
+	default:
+		writeProblem(w, 429, "Connection test busy", "")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	options, err := cfg.acquisitionOptions(ctx)
+	if err != nil {
+		writeProblem(w, 503, "Acquisition choices unavailable", "")
+		return
+	}
+	if _, err := s.store.ProviderCredentialStatus(r.Context(), session, unlock, "tmdb", time.Now()); err != nil {
+		providerError(w, err)
+		return
+	}
+	writeJSON(w, 200, options)
 }
