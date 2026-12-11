@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Native Apple SDR playback automatically attempts VideoToolbox surface scaling (`scale_vt`) when available, with staged fallback. Experimental Apple HDR tone mapping uses `scale_vt` color conversion on compatible HEVC sources, followed by download and 8-bit SDR formatting; CPU tone mapping remains the default. Added command and fallback tests and extended the real-device matrix. Apple hardware and color accuracy are not yet validated.
+
 - Add an explicit native Apple SDR hardware acceptance matrix (hardware decoder surfaces, H.264/HEVC single/adaptive outputs, alignment and decoding) and a disposable SQLite importer regression test with a stub Docker inspection command. Neither test runs against operator data.
 
 - Add an explicit offline Docker-to-native SQLite importer for the default development layout. It uses a read-only SQLite backup, remaps catalogue path prefixes in the copy, preserves server identity/vault keys, validates integrity, refuses existing native data or unresolved upload journals, and shares a native-state lock with the launcher. Docker source data is not rewritten.

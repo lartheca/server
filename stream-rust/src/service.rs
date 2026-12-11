@@ -25,6 +25,7 @@ pub struct Engine {
     transcode_slots: Arc<Semaphore>,
     hardware: Arc<tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>>,
     hardware_hevc: Arc<tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>>,
+    apple_scale: tokio::sync::OnceCell<bool>,
 }
 
 impl Engine {
@@ -36,6 +37,7 @@ impl Engine {
             transcode_slots: Arc::new(Semaphore::new(1)),
             hardware: Arc::new(tokio::sync::OnceCell::new()),
             hardware_hevc: Arc::new(tokio::sync::OnceCell::new()),
+            apple_scale: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -193,12 +195,15 @@ impl EngineService for Engine {
                 }
                 // GPU tone mapping is opt-in until validated on real devices.
                 // Unknown metadata and unsupported backends use the CPU path.
+                let apple = encoder == crate::hardware::Encoder::VideoToolbox;
+                let scale_vt = apple && *self.apple_scale.get_or_init(crate::hardware::has_scale_vt).await;
                 let gpu_tone_map = tone_map
                     && std::env::var("LARTHECA_GPU_TONE_MAPPING").as_deref() == Ok("true")
-                    && encoder.supports_tone_map(hdr_details);
-                let apple_decode = encoder == crate::hardware::Encoder::VideoToolbox
-                    && !tone_map && !burn && !copy_video
+                    && encoder.supports_tone_map(hdr_details)
+                    && (!apple || (scale_vt && first.is_some_and(|s| s.codec == "hevc")));
+                let apple_decode = apple && !tone_map && !burn && !copy_video
                     && first.is_some_and(|s| matches!(s.codec.as_str(), "h264" | "hevc"));
+                let apple_surfaces = apple_decode && scale_vt;
                 let options = crate::transcode::HlsOptions {
                     height: req.max_height,
                     bitrate: req.max_bitrate_bps,
@@ -210,12 +215,13 @@ impl EngineService for Engine {
                     gpu_tone_map,
                     dynamic_tone_map,
                     apple_decode,
+                    apple_surfaces,
                     audio_stream_index,
                     subtitle_stream_index,
                     bitmap_subtitle_index,
                     start_position_ms: req.start_position_ms,
                 };
-                tracing::info!(codec = encoder.codec(hevc), ?encoder, adaptive, tone_map, gpu_tone_map, dynamic_tone_map, apple_decode, "HLS encoder selected");
+                tracing::info!(codec = encoder.codec(hevc), ?encoder, adaptive, tone_map, gpu_tone_map, dynamic_tone_map, apple_decode, apple_surfaces, "HLS encoder selected");
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
                 self.sessions.open_hls(req.streaming_token, path, job).await

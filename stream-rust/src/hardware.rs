@@ -61,7 +61,7 @@ impl Encoder {
         }
         match self {
             Self::Vaapi | Self::Qsv => hdr.pq && hdr.mastering,
-            Self::Nvenc => hdr.pq || hdr.hlg,
+            Self::Nvenc | Self::VideoToolbox => hdr.pq || hdr.hlg,
             _ => false,
         }
     }
@@ -138,6 +138,24 @@ pub async fn detect(hevc: bool) -> Vec<Encoder> {
     available
 }
 
+/// Filter availability is a build capability, not a device guarantee.
+pub async fn has_scale_vt() -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let mut cmd = Command::new("ffmpeg");
+    cmd.kill_on_drop(true).stdin(Stdio::null()).stderr(Stdio::null())
+        .args(["-hide_banner", "-filters"]);
+    match tokio::time::timeout(Duration::from_secs(3), cmd.output()).await {
+        Ok(Ok(output)) if output.status.success() => has_filter(&String::from_utf8_lossy(&output.stdout), "scale_vt"),
+        _ => false,
+    }
+}
+
+fn has_filter(list: &str, name: &str) -> bool {
+    list.lines().any(|line| line.split_whitespace().nth(1) == Some(name))
+}
+
 pub fn policy() -> String {
     match std::env::var("LARTHECA_HARDWARE_ACCEL") {
         Ok(value) if !value.trim().is_empty() => value.trim().to_ascii_lowercase(),
@@ -192,6 +210,8 @@ mod tests {
         assert!(Encoder::Vaapi.supports_tone_map(pq));
         assert!(Encoder::Qsv.supports_tone_map(pq));
         assert!(Encoder::Nvenc.supports_tone_map(hlg));
+        assert!(Encoder::VideoToolbox.supports_tone_map(pq));
+        assert!(Encoder::VideoToolbox.supports_tone_map(hlg));
         assert!(!Encoder::Qsv.supports_tone_map(hlg));
         assert!(!Encoder::Vaapi.supports_tone_map(HdrDetails { mastering: false, ..pq }));
         assert!(!Encoder::Nvenc.supports_tone_map(HdrDetails { dolby_vision: true, ..pq }));
@@ -207,6 +227,13 @@ mod tests {
         let mut cmd = Command::new("ffmpeg");
         Encoder::Software.encoding_options(&mut cmd);
         assert_eq!(cmd.as_std().get_args().count(), 0);
+    }
+
+    #[test]
+    fn scale_vt_detection_matches_the_filter_name_not_description() {
+        assert!(has_filter(" ... scale_vt V->V Scale VideoToolbox frames", "scale_vt"));
+        assert!(!has_filter(" ... scale V->V mentions scale_vt", "scale_vt"));
+        assert!(!has_filter(" ... scale_vt_other V->V Scale", "scale_vt"));
     }
 
     #[test]
