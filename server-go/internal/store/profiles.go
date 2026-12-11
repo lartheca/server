@@ -42,10 +42,7 @@ func (s *Store) ProfilePINHash(ctx context.Context, userID, profileID string) (s
 
 // IssueProfileUnlock requires prior PIN verification by the caller.
 func (s *Store) IssueProfileUnlock(ctx context.Context, session DeviceSession, profileID, verifiedHash string, now time.Time) (string, time.Time, error) {
-	expires := now.Add(15 * time.Minute).UTC().Truncate(time.Millisecond)
-	if session.ExpiresAt.Before(expires) {
-		expires = session.ExpiresAt
-	}
+	expires := profileUnlockDeadline(session, now)
 	if !expires.After(now) {
 		return "", time.Time{}, ErrSessionDenied
 	}
@@ -134,4 +131,44 @@ func (s *Store) UpdateProfileAvatar(ctx context.Context, session DeviceSession, 
 		return ErrSessionDenied
 	}
 	return nil
+}
+
+// Profile unlocks have a rolling inactivity window, bounded by the device session.
+const profileUnlockIdle = 4 * time.Hour
+
+func profileUnlockDeadline(session DeviceSession, now time.Time) time.Time {
+	expires := now.Add(profileUnlockIdle).UTC().Truncate(time.Millisecond)
+	if session.ExpiresAt.Before(expires) {
+		expires = session.ExpiresAt
+	}
+	return expires
+}
+
+// RenewProfileUnlock extends only a currently valid unlock for the same
+// approved device session and profile. Expired or revoked tokens stay invalid.
+func (s *Store) RenewProfileUnlock(ctx context.Context, session DeviceSession, unlock string, now time.Time) (time.Time, error) {
+	args, err := profileLanguageArgs(session, unlock, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	expires := profileUnlockDeadline(session, now)
+	if !expires.After(now) {
+		return time.Time{}, ErrSessionDenied
+	}
+	digest := args[0]
+	result, err := s.db.ExecContext(ctx, s.q(`UPDATE profile_unlocks SET expires_at=?
+		WHERE token_hash=? AND session_id=? AND user_id=? AND expires_at>?
+		AND profile_id IN (`+ownProfileLanguageGuard+`)`),
+		append([]any{timeArg(expires), digest, session.ID, session.UserID, timeArg(now)}, args...)...)
+	if err != nil {
+		return time.Time{}, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return time.Time{}, err
+	}
+	if n != 1 {
+		return time.Time{}, ErrSessionDenied
+	}
+	return expires, nil
 }
