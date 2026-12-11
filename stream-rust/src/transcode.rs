@@ -76,7 +76,7 @@ pub async fn start(
         anyhow::bail!("quality options are not valid for remux");
     }
     let limit = cache_limit()?;
-    let base = PathBuf::from("/transcode");
+    let base = transcode_dir()?;
     tokio::fs::create_dir_all(&base).await?;
     let dir = base.join(uuid::Uuid::new_v4().simple().to_string());
     tokio::fs::create_dir(&dir).await?;
@@ -399,6 +399,7 @@ fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
         command.args(["-c:v", "copy"]);
     } else {
         command.args(["-c:v", encoder.codec(hevc)]);
+        encoder.encoding_options(&mut command);
         if hevc {
             command.args(["-tag:v", "hvc1"]);
             if encoder == crate::hardware::Encoder::Software {
@@ -575,6 +576,20 @@ pub fn variant_playlist(name: &str) -> bool {
 pub fn valid_hls_asset(name: &str) -> bool {
     matches!(name, "index.m3u8" | "init.mp4" | "low-init.mp4" | "high-init.mp4" | "subtitles.vtt")
         || variant_playlist(name) || valid_segment(name)
+}
+
+fn transcode_dir() -> anyhow::Result<PathBuf> {
+    let path = std::env::var_os("LARTHECA_TRANSCODE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/transcode"));
+    validate_transcode_dir(path)
+}
+
+fn validate_transcode_dir(path: PathBuf) -> anyhow::Result<PathBuf> {
+    if !path.is_absolute() || path.parent().is_none() {
+        anyhow::bail!("transcode directory must be an absolute non-root path");
+    }
+    Ok(path)
 }
 
 // The cache budget is an operator setting, not a client request.
@@ -905,6 +920,28 @@ mod tests {
             .args(["-v","error","-i"]).arg(temp.path().join("index.m3u8"))
             .args(["-map","0:v:0","-an","-f","null","-"]).status().await.unwrap();
         assert!(status.success());
+    }
+
+    #[test]
+    fn native_transcode_directory_must_be_absolute_and_non_root() {
+        assert!(validate_transcode_dir(PathBuf::from("/")).is_err());
+        assert!(validate_transcode_dir(PathBuf::from("cache")).is_err());
+        assert_eq!(validate_transcode_dir(PathBuf::from("/tmp/lartheca/cache")).unwrap(),
+            PathBuf::from("/tmp/lartheca/cache"));
+    }
+
+    #[test]
+    fn videotoolbox_hls_requires_hardware_encoding() {
+        let options = HlsOptions {
+            height: 720, bitrate: 3_000_000, copy_video: false,
+            encoder: crate::hardware::Encoder::VideoToolbox, hevc: true, adaptive: false,
+            tone_map: false, gpu_tone_map: false, dynamic_tone_map: false,
+            audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
+        };
+        let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
+        let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
+        assert!(args.windows(2).any(|pair| pair[0] == "-allow_sw" && pair[1] == "0"));
+        assert!(args.iter().any(|arg| arg == "hevc_videotoolbox"));
     }
 
     #[test]

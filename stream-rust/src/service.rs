@@ -23,8 +23,8 @@ pub struct Engine {
     sessions: Sessions,
     endpoint: Endpoint,
     transcode_slots: Arc<Semaphore>,
-    hardware: tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>,
-    hardware_hevc: tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>,
+    hardware: Arc<tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>>,
+    hardware_hevc: Arc<tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>>,
 }
 
 impl Engine {
@@ -34,9 +34,36 @@ impl Engine {
             sessions,
             endpoint,
             transcode_slots: Arc::new(Semaphore::new(1)),
-            hardware: tokio::sync::OnceCell::new(),
-            hardware_hevc: tokio::sync::OnceCell::new(),
+            hardware: Arc::new(tokio::sync::OnceCell::new()),
+            hardware_hevc: Arc::new(tokio::sync::OnceCell::new()),
         }
+    }
+
+    /// Warm the same per-codec cache used by playback. Health never waits
+    /// on slow GPU probes and concurrent playback shares the result.
+    pub fn warm_hardware(&self) {
+        if !self.cfg.transcoding_enabled || crate::hardware::policy() == "software" {
+            return;
+        }
+        let h264 = Arc::clone(&self.hardware);
+        let hevc = Arc::clone(&self.hardware_hevc);
+        tokio::spawn(async move {
+            h264.get_or_init(|| crate::hardware::detect(false)).await;
+            hevc.get_or_init(|| crate::hardware::detect(true)).await;
+        });
+    }
+
+    fn detected_accels(&self) -> Vec<i32> {
+        let mut result = Vec::new();
+        for encoder in self.hardware.get().into_iter().chain(self.hardware_hevc.get()).flatten() {
+            if let Some(accel) = encoder.accel() {
+                let value = accel as i32;
+                if !result.contains(&value) {
+                    result.push(value);
+                }
+            }
+        }
+        result
     }
 }
 
@@ -66,7 +93,7 @@ impl EngineService for Engine {
             version: env!("CARGO_PKG_VERSION").to_string(),
             ffmpeg_available: ffmpeg_available().await,
             transcoding_enabled: self.cfg.transcoding_enabled,
-            hardware_accels: self.hardware.get().into_iter().flatten().filter_map(|e| e.accel()).map(|e| e as i32).collect(),
+            hardware_accels: self.detected_accels(),
         }))
     }
 
@@ -147,7 +174,7 @@ impl EngineService for Engine {
                         return Err(Status::failed_precondition("Direct Stream requires compatible SDR H.264 video"));
                     }
                 }
-                let policy = std::env::var("LARTHECA_HARDWARE_ACCEL").unwrap_or_else(|_| "auto".into());
+                let policy = crate::hardware::policy();
                 let hardware_adaptive = std::env::var("LARTHECA_HARDWARE_ADAPTIVE").as_deref() == Ok("true");
                 let mut encoder = if copy_video || (adaptive && !hardware_adaptive) || policy == "software" {
                     crate::hardware::Encoder::Software
@@ -187,6 +214,7 @@ impl EngineService for Engine {
                     bitmap_subtitle_index,
                     start_position_ms: req.start_position_ms,
                 };
+                tracing::info!(codec = encoder.codec(hevc), ?encoder, adaptive, tone_map, gpu_tone_map, dynamic_tone_map, "HLS encoder selected");
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
                 self.sessions.open_hls(req.streaming_token, path, job).await

@@ -17,8 +17,8 @@ services:
     environment:
       # Set to "false" to let clients decode everything locally.
       LARTHECA_TRANSCODING: "true"
-      # auto, software, vaapi, qsv, nvenc, videotoolbox
-      LARTHECA_HARDWARE_ACCEL: "auto"
+      # Auto-detection is the default. Optional administrator override:
+      # LARTHECA_HARDWARE_ACCEL: "software"
       # Per-job HLS cache budget. Use disk-backed storage for long movies.
       LARTHECA_TRANSCODE_CACHE_GIB: "8"
       # Relays: n0's public relays and discovery by default. "off" allows

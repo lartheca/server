@@ -32,6 +32,14 @@ impl Encoder {
         }
     }
 
+    /// Require real hardware on Apple; do not let FFmpeg silently use its
+    /// VideoToolbox software encoder and report it as hardware acceleration.
+    pub fn encoding_options(self, cmd: &mut Command) {
+        if self == Self::VideoToolbox {
+            cmd.args(["-allow_sw", "0"]);
+        }
+    }
+
     pub fn init(self, cmd: &mut Command) {
         match self {
             Self::Vaapi => {
@@ -105,7 +113,9 @@ async fn usable(encoder: Encoder, hevc: bool) -> bool {
     cmd.args(["-f", "lavfi", "-i", "color=size=128x128:rate=25",
         "-frames:v", "4", "-vf"])
         .arg(encoder.filter("scale=128:128"))
-        .args(["-c:v", encoder.codec(hevc), "-f", "null", "-"]);
+        .args(["-c:v", encoder.codec(hevc), "-b:v", "800k"]);
+    encoder.encoding_options(&mut cmd);
+    cmd.args(["-f", "null", "-"]);
     matches!(tokio::time::timeout(Duration::from_secs(3), cmd.status()).await,
         Ok(Ok(status)) if status.success())
 }
@@ -124,7 +134,15 @@ pub async fn detect(hevc: bool) -> Vec<Encoder> {
             available.push(encoder);
         }
     }
+    tracing::info!(codec = if hevc { "hevc" } else { "h264" }, backends = ?available, "hardware encoder detection completed");
     available
+}
+
+pub fn policy() -> String {
+    match std::env::var("LARTHECA_HARDWARE_ACCEL") {
+        Ok(value) if !value.trim().is_empty() => value.trim().to_ascii_lowercase(),
+        _ => "auto".into(),
+    }
 }
 
 pub fn select(available: &[Encoder], policy: &str) -> Encoder {
@@ -169,6 +187,17 @@ mod tests {
         assert!(!Encoder::Vaapi.supports_tone_map(HdrDetails { mastering: false, ..pq }));
         assert!(!Encoder::Nvenc.supports_tone_map(HdrDetails { dolby_vision: true, ..pq }));
         assert!(!Encoder::Software.supports_tone_map(pq));
+    }
+
+    #[test]
+    fn videotoolbox_disallows_implicit_software_encoding() {
+        let mut cmd = Command::new("ffmpeg");
+        Encoder::VideoToolbox.encoding_options(&mut cmd);
+        let args: Vec<_> = cmd.as_std().get_args().collect();
+        assert_eq!(args, ["-allow_sw", "0"]);
+        let mut cmd = Command::new("ffmpeg");
+        Encoder::Software.encoding_options(&mut cmd);
+        assert_eq!(cmd.as_std().get_args().count(), 0);
     }
 
     #[test]

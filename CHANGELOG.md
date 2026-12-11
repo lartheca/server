@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Automatic per-codec hardware discovery warms the playback cache at startup, reports the detected H.264/HEVC backend union to engine health, and logs selected encoders. VideoToolbox probes and HLS explicitly disallow implicit software encoding. Native runs can set an absolute `LARTHECA_TRANSCODE_DIR`; Docker keeps `/transcode`.
+
 - Opt-in real-device video acceptance tests and Make targets exercise the production hardware command builder without fallback for VAAPI, QSV and NVENC, including H.264/HEVC, single/adaptive delivery, decoded output and SDR signaling. A separate Vulkan/libplacebo dynamic HDR smoke test is available; real device execution is required.
 
 - HDR inspection checks Dolby Vision profile/base-layer compatibility and samples frame metadata for HDR10+. HLS rejects detected incompatible Dolby Vision rather than applying a generic HDR10 transform; compatible bases can use static SDR conversion. Optional Vulkan/libplacebo conversion for compatible profile 8 and HDR10+ has pre-publication static fallback; dynamic metadata fidelity is not validated. CPU SDR conversion removes inherited frame side data.

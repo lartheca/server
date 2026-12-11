@@ -65,6 +65,8 @@ make run-api      # terminal 2
 make check        # fmt, lint, tests for both sides
 ```
 
+Hardware detection runs at startup and uses actual FFmpeg encoding probes per codec. macOS prefers VideoToolbox, Linux probes QSV, VAAPI and NVENC, and unavailable hardware falls back to software. Detection is cached per process. VideoToolbox disallows its implicit software encoder. The selected HLS encoder and any startup fallback are logged; GPU tone mapping and hardware adaptive HLS remain experimental opt-in features.
+
 ## Configuration
 
 | Variable | Default | Used by |
@@ -81,6 +83,8 @@ make check        # fmt, lint, tests for both sides
 | `LARTHECA_MEDIA_DIR` | `/media` | both (the engine refuses any file outside it) |
 | `LARTHECA_FFPROBE` | `ffprobe` | engine |
 | `LARTHECA_TRANSCODING` | `true` | engine |
+| `LARTHECA_HARDWARE_ACCEL` | `auto` | engine; detects real H.264/HEVC encoders for the current OS, optional override |
+| `LARTHECA_TRANSCODE_DIR` | `/transcode` | engine; absolute temporary HLS storage path |
 | `LARTHECA_HARDWARE_ADAPTIVE` | `false` | engine; experimental two-rendition hardware encoding |
 | `LARTHECA_DYNAMIC_HDR_TONE_MAPPING` | `false` | engine; experimental Vulkan/libplacebo on compatible HDR base layers |
 | `LARTHECA_GPU_TONE_MAPPING` | `false` | engine; experimental GPU HDR conversion, falls back before publication |

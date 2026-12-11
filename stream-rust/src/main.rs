@@ -89,6 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     notify_ready(cfg.ready_fd);
 
     let svc = service::Engine::new(cfg.clone(), sessions, endpoint.clone());
+    svc.warm_hardware();
     let mut stop = stop_rx.clone();
     let grpc = Server::builder()
         .add_service(pb::engine_service_server::EngineServiceServer::new(svc))
