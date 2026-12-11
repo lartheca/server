@@ -103,7 +103,30 @@ func TestStoredAcquisitionRequiresExplicitConsentAndSettings(t *testing.T) {
 		t.Fatalf("explicit consent with settings must enable requests: %v", err)
 	}
 	in.Root = ""
-	if _, err := in.config("radarr"); err == nil {
-		t.Fatal("enabled requests accepted without root folder")
+	if cfg, err := in.config("radarr"); err != nil || !cfg.canRequest() {
+		t.Fatal("automatic root resolution should not block connection configuration")
+	}
+}
+
+func TestAutomaticQualitySelection(t *testing.T) {
+	var profiles []automaticQualityProfile
+	raw := `[
+		{"id":4,"cutoff":1,"items":[{"allowed":true,"quality":{"id":1,"name":"WEB-1080p","resolution":1080}}]},
+		{"id":7,"cutoff":2,"items":[{"allowed":true,"quality":{"id":2,"name":"Remux-2160p","resolution":2160}}]}
+	]`
+	if err := json.Unmarshal([]byte(raw), &profiles); err != nil {
+		t.Fatal(err)
+	}
+	if got := bestAcquisitionProfile(profiles, 0); got != 7 {
+		t.Fatalf("maximum quality: %d", got)
+	}
+	if got := bestAcquisitionProfile(profiles, 1080); got != 4 {
+		t.Fatalf("1080p ceiling: %d", got)
+	}
+	if got := bestAcquisitionProfile(profiles, 720); got != 0 {
+		t.Fatalf("incompatible profile: %d", got)
+	}
+	if normalizedArrPath("/media/series/") != normalizedArrPath("/media/series") {
+		t.Fatal("trailing separator changed path matching")
 	}
 }
