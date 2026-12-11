@@ -1832,6 +1832,14 @@ paths:
                 properties:
                   status: { type: string, enum: [not_managed, already_managed, file_present, already_available] }
                   service: { type: string, enum: [radarr, sonarr] }
+                  stage: { type: string, enum: [searching, waiting, queued, downloading, paused, importing, import_blocked, failed, attention, queue_unknown, tracking_unavailable, file_present] }
+                  active_transfers: { type: integer, minimum: 0 }
+                  progress: { type: number, minimum: 0, maximum: 1, description: Fraction of active transfers completed by size }
+                  size_bytes: { type: number, minimum: 0 }
+                  remaining_bytes: { type: number, minimum: 0 }
+                  eta_seconds: { type: number, minimum: 0, description: Longest estimated completion time among active transfers }
+                  estimated_speed_bytes: { type: number, minimum: 0, description: Estimated bytes per second based on remaining size and ETA }
+                  episodes_with_files: { type: integer, minimum: 0 }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
