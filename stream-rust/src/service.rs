@@ -113,7 +113,7 @@ impl EngineService for Engine {
         let id = match mode {
             Mode::DirectPlay => self.sessions.open(req.streaming_token, path, mode).await,
             Mode::Hls => {
-                if !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy" | "h264_adaptive" | "hevc_adaptive")
+                if !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy" | "h264_adaptive" | "hevc_adaptive" | "h264_burn" | "hevc_burn")
                     || !matches!(req.audio_codec.as_str(), "" | "aac") {
                     return Err(Status::invalid_argument("unsupported HLS options"));
                 }
@@ -122,9 +122,19 @@ impl EngineService for Engine {
                 let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
                 validate_start_position(req.start_position_ms, info.duration_ms, copy_video)?;
                 let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
-                let subtitle_stream_index = selected_subtitle_index(req.subtitle_stream_index, &info)?;
+                let burn = matches!(req.video_codec.as_str(), "h264_burn" | "hevc_burn");
                 let tone_map = first.is_some_and(|s| s.hdr);
-                let hevc = matches!(req.video_codec.as_str(), "hevc" | "hevc_adaptive");
+                if burn && (req.start_position_ms != 0 || !first.is_some_and(|s| !s.hdr)
+                    || hdr_details.dolby_vision || hdr_details.hdr10_plus) {
+                    return Err(Status::invalid_argument("bitmap subtitles require SDR HLS at offset zero"));
+                }
+                let selected_subtitle = selected_subtitle_index(req.subtitle_stream_index, &info, burn)?;
+                let (subtitle_stream_index, bitmap_subtitle_index) = if burn {
+                    (None, selected_subtitle)
+                } else {
+                    (selected_subtitle, None)
+                };
+                let hevc = matches!(req.video_codec.as_str(), "hevc" | "hevc_adaptive" | "hevc_burn");
                 let adaptive = matches!(req.video_codec.as_str(), "h264_adaptive" | "hevc_adaptive");
                 if adaptive && (!first.is_some_and(|s| s.height >= 480) || req.max_height < 480 || req.max_bitrate_bps < 1_500_000) {
                     return Err(Status::invalid_argument("adaptive HLS requires at least 480p and 1500000 bps"));
@@ -163,6 +173,7 @@ impl EngineService for Engine {
                     gpu_tone_map,
                     audio_stream_index,
                     subtitle_stream_index,
+                    bitmap_subtitle_index,
                     start_position_ms: req.start_position_ms,
                 };
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
@@ -236,9 +247,9 @@ fn validate_start_position(position: i64, duration: i64, copy_video: bool) -> Re
     Ok(())
 }
 
-fn selected_subtitle_index(encoded: i32, info: &ProbeResponse) -> Result<Option<i32>, Status> {
+fn selected_subtitle_index(encoded: i32, info: &ProbeResponse, burn: bool) -> Result<Option<i32>, Status> {
     if encoded == 0 {
-        return Ok(None);
+        return if burn { Err(Status::invalid_argument("bitmap subtitle required")) } else { Ok(None) };
     }
     if encoded < 0 {
         return Err(Status::invalid_argument("invalid subtitle selection"));
@@ -246,10 +257,14 @@ fn selected_subtitle_index(encoded: i32, info: &ProbeResponse) -> Result<Option<
     let index = encoded - 1;
     if info.streams.iter().any(|stream| stream.index == index
         && stream.kind == crate::pb::StreamKind::Subtitle as i32
-        && matches!(stream.codec.as_str(), "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text")) {
+        && if burn {
+            matches!(stream.codec.as_str(), "hdmv_pgs_subtitle" | "dvd_subtitle")
+        } else {
+            matches!(stream.codec.as_str(), "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text")
+        }) {
         Ok(Some(index))
     } else {
-        Err(Status::invalid_argument("requested text subtitle unavailable"))
+        Err(Status::invalid_argument("requested subtitle type unavailable"))
     }
 }
 
@@ -416,10 +431,13 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert_eq!(selected_subtitle_index(0, &info).unwrap(), None);
-        assert_eq!(selected_subtitle_index(1, &info).unwrap(), Some(0));
+        assert_eq!(selected_subtitle_index(0, &info, false).unwrap(), None);
+        assert_eq!(selected_subtitle_index(1, &info, false).unwrap(), Some(0));
+        assert_eq!(selected_subtitle_index(5, &info, true).unwrap(), Some(4));
+        assert!(selected_subtitle_index(0, &info, true).is_err());
+        assert!(selected_subtitle_index(1, &info, true).is_err());
         for index in [-1, 5, 2] {
-            assert_eq!(selected_subtitle_index(index, &info).unwrap_err().code(), Code::InvalidArgument);
+            assert_eq!(selected_subtitle_index(index, &info, false).unwrap_err().code(), Code::InvalidArgument);
         }
     }
 

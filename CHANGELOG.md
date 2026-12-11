@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Embedded PGS and VobSub bitmap subtitles can be explicitly burned into SDR single-rendition H.264 or HEVC HLS (`subtitle_mode=burn`). The video is composited before encoding; no WebVTT path is returned. HDR, adaptive and nonzero-offset bitmap compositing remain unsupported. Added a synthetic PGS pixel-level regression test.
+
 - Experimental hardware adaptive H.264/HEVC encoding for VAAPI, QSV and NVENC (opt in with `LARTHECA_HARDWARE_ADAPTIVE=true`), with codec-specific forced IDR options, shared cache accounting and staged pre-publication fallback. Adaptive jobs check common segment durations before publication and final segment counts on completion. Real-device switching validation remains pending.
 
 - Experimental GPU HDR-to-SDR conversion for VAAPI, Intel QSV and NVIDIA OpenCL/NVENC, gated by detected HDR metadata and `LARTHECA_GPU_TONE_MAPPING=true`. Startup fallback proceeds through CPU tone mapping plus GPU encoding, then software encoding. Decoding remains on CPU. Dynamic HDR metadata and real GPU validation are pending.

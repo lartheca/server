@@ -87,6 +87,7 @@ type playbackOptions struct {
 	Adaptive bool `json:"adaptive"`
 	AudioStreamIndex *int32 `json:"audio_stream_index"`
 	SubtitleStreamIndex *int32 `json:"subtitle_stream_index"`
+	SubtitleMode string `json:"subtitle_mode"`
 	StartPositionMs int64 `json:"start_position_ms"`
 	MaxHeight int32 `json:"max_height"`
 	MaxBitrate int64 `json:"max_bitrate_bps"`
@@ -106,6 +107,14 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 	}
 	if opt.Adaptive && opt.Mode != "hls" {
 		writeProblem(w, 400, "Adaptive playback requires HLS", "")
+		return opt, false
+	}
+	if opt.SubtitleMode != "" && opt.SubtitleMode != "webvtt" && opt.SubtitleMode != "burn" {
+		writeProblem(w, 400, "Invalid subtitle mode", "")
+		return opt, false
+	}
+	if opt.SubtitleMode == "burn" && (opt.SubtitleStreamIndex == nil || opt.Mode != "hls" || opt.Adaptive || opt.StartPositionMs != 0) {
+		writeProblem(w, 400, "Bitmap subtitles require single-rendition HLS from the beginning", "")
 		return opt, false
 	}
 	if opt.SubtitleStreamIndex != nil && (*opt.SubtitleStreamIndex < 0 || *opt.SubtitleStreamIndex == 2147483647 || opt.Mode == "direct_play") {
@@ -189,6 +198,9 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
                 request.VideoCodec = "h264_adaptive"
             }
         }
+		if opt.SubtitleMode == "burn" {
+			request.VideoCodec += "_burn"
+		}
 		request.AudioCodec="aac"
 		if opt.AudioStreamIndex != nil {
 			request.AudioStreamIndex = *opt.AudioStreamIndex + 1
@@ -222,7 +234,7 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	s.playbacks[id]=playbackGrant{session:session,item:f.ItemID,file:f.ID,path:f.Path,node:node,digest:digest,unlockDigest:unlockDigest,issued:now,expires:expires}
 	w.Header().Set("Cache-Control","no-store")
 	response := map[string]any{"session_id": id, "playback_path": result.GetPlaybackPath(), "streaming_token": token, "expires_at": expires, "mode": opt.Mode}
-	if opt.SubtitleStreamIndex != nil {
+	if opt.SubtitleStreamIndex != nil && opt.SubtitleMode != "burn" {
 		response["subtitle_path"] = "/stream/" + id + "/subtitles.vtt"
 	}
 	writeJSON(w, 201, response)

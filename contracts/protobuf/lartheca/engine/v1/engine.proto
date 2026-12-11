@@ -115,6 +115,8 @@ message StartSessionRequest {
   // h264_adaptive and hevc_adaptive select two renditions (MPEG-TS
   // and fragmented MP4 respectively); the
   // existing height and bitrate cap the upper rendition.
+  // h264_burn and hevc_burn select single-rendition SDR HLS with an embedded
+  // bitmap subtitle burned into video; require a subtitle index and offset zero.
   string video_codec = 4;
   string audio_codec = 5;
   int32 max_height = 6;
@@ -126,8 +128,9 @@ message StartSessionRequest {
   // values encode the absolute FFprobe stream index plus one.
   int32 audio_stream_index = 9;
   // HLS only: 0 disables extraction; a positive
-  // value is the absolute text subtitle stream index plus one. The resource
-  // is /stream/{session_id}/subtitles.vtt and uses the same streaming token.
+  // value is the absolute subtitle stream index plus one. Text tracks use
+  // /stream/{session_id}/subtitles.vtt with the streaming token. The _burn
+  // codec targets instead composite a bitmap track into the video.
   int32 subtitle_stream_index = 10;
 }
 

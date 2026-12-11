@@ -104,3 +104,21 @@ func TestAdaptivePlaybackOptions(t *testing.T) {
         }
     }
 }
+
+func TestBitmapSubtitlePlaybackOptions(t *testing.T) {
+    for _, tc := range []struct{ body string; ok bool }{
+        {`{"mode":"hls","subtitle_mode":"burn","subtitle_stream_index":0}`, true},
+        {`{"mode":"hls","video_codec":"hevc","subtitle_mode":"burn","subtitle_stream_index":4}`, true},
+        {`{"mode":"hls","subtitle_mode":"burn"}`, false},
+        {`{"mode":"hls","subtitle_mode":"burn","subtitle_stream_index":1,"adaptive":true}`, false},
+        {`{"mode":"hls","subtitle_mode":"burn","subtitle_stream_index":1,"start_position_ms":1000}`, false},
+        {`{"mode":"direct_stream","subtitle_mode":"burn","subtitle_stream_index":1}`, false},
+        {`{"mode":"hls","subtitle_mode":"unknown","subtitle_stream_index":1}`, false},
+    } {
+        w := httptest.NewRecorder()
+        _, ok := readPlaybackOptions(w, httptest.NewRequest("POST", "/playback", strings.NewReader(tc.body)))
+        if ok != tc.ok {
+            t.Fatalf("%s: got %v; want %v", tc.body, ok, tc.ok)
+        }
+    }
+}
