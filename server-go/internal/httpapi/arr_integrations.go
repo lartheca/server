@@ -17,14 +17,15 @@ import (
 	"github.com/lartheca/server/server-go/internal/store"
 )
 
-// Only the server operator can choose the service origin and credentials.
-// Requests from a device never contain a URL, destination path or API key.
+// Acquisition uses either operator environment settings or encrypted administrator configuration.
 type arrConfig struct {
 	service string
 	base *url.URL
 	key string
 	root string
 	quality int
+	username string
+	client *http.Client
 }
 
 var errArrConfig = errors.New("integration not configured")
@@ -55,7 +56,7 @@ func configuredArr(service string) (arrConfig, error) {
 
 func (cfg arrConfig) canRequest() bool {
 	return os.Getenv("LARTHECA_ACQUISITIONS_ENABLED")=="true" &&
-		cfg.service!="prowlarr" && cfg.root!="" && cfg.quality>0
+		(cfg.service=="radarr" || cfg.service=="sonarr") && cfg.root!="" && cfg.quality>0
 }
 
 func (cfg arrConfig) api(ctx context.Context, method, path string, query url.Values, body any, out any) error {
@@ -78,7 +79,9 @@ func (cfg arrConfig) api(ctx context.Context, method, path string, query url.Val
 	if body!=nil { req.Header.Set("Content-Type","application/json") }
 	// providerHTTP refuses redirects, has bounded connections/timeouts and
 	// does not send the API key to a URL provided by a client.
-	resp,err:=providerHTTP.Do(req)
+	client:=cfg.client
+	if client==nil { client=providerHTTP }
+	resp,err:=client.Do(req)
 	if err!=nil { return errArrResponse }
 	defer resp.Body.Close()
 	if resp.StatusCode<200 || resp.StatusCode>=300 { return errArrResponse }
@@ -99,18 +102,25 @@ func (s *Server) arrStatus(w http.ResponseWriter,r *http.Request) {
 		providerError(w,err);return
 	}
 	service:=r.PathValue("service")
-	if service!="radarr" && service!="sonarr" && service!="prowlarr" {
+	if !knownIntegration(service) {
 		writeProblem(w,404,"Unknown integration","");return
 	}
 	w.Header().Set("Cache-Control","no-store")
-	cfg,err:=configuredArr(service)
-	if err!=nil { writeJSON(w,200,map[string]any{"configured":false,"connected":false,"can_request":false});return }
-	ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second);defer cancel()
-	var status struct { Version string `json:"version"` }
-	err=cfg.api(ctx,http.MethodGet,"/system/status",nil,nil,&status)
-	connected:=err==nil && status.Version!="" && len(status.Version)<=80
-	writeJSON(w,200,map[string]any{"configured":true,"connected":connected,
-		"can_request":connected && cfg.canRequest()})
+	cfg,err:=s.integrationConfig(r.Context(),session,unlock,service)
+	if err!=nil {
+		if !integrationMissing(err) { writeProblem(w,503,"Integration unavailable","");return }
+		writeJSON(w,200,map[string]any{"configured":false,"connected":false,"can_request":false});return
+	}
+	select {
+	case providerTestSlots<-struct{}{}:defer func(){<-providerTestSlots}()
+	default:writeProblem(w,429,"Connection test busy","");return
+	}
+	ctx,cancel:=context.WithTimeout(r.Context(),12*time.Second);defer cancel()
+	stats,err:=cfg.connectionStatus(ctx)
+	connected:=err==nil
+	out:=map[string]any{"configured":true,"connected":connected,"can_request":connected && cfg.canRequest()}
+	for key,value:=range stats { out[key]=value }
+	writeJSON(w,200,out)
 }
 
 func acquisitionService(kind string) string {
@@ -125,7 +135,7 @@ func acquisitionService(kind string) string {
 // existing, operator-configured lawful acquisition sources. Ordinary users
 // have no implicit right to cause a search or download.
 func (s *Server) acquisitionAllowed(ctx context.Context,session store.DeviceSession,unlock,kind string) bool {
-	cfg,err:=configuredArr(acquisitionService(kind))
+	cfg,err:=s.integrationConfig(ctx,session,unlock,acquisitionService(kind))
 	if err!=nil || !cfg.canRequest() { return false }
 	ready,err:=s.store.ProviderCredentialStatus(ctx,session,unlock,"tmdb",time.Now())
 	return err==nil && ready && s.vault!=nil
@@ -204,7 +214,7 @@ func (s *Server) requestAcquisition(w http.ResponseWriter,r *http.Request) {
 	}
 	external,err:=s.acquisitionIdentity(ctx,session,unlock,kind,id)
 	if err!=nil { writeProblem(w,422,"Provider identity unavailable","");return }
-	cfg,err:=configuredArr(acquisitionService(kind))
+	cfg,err:=s.integrationConfig(ctx,session,unlock,acquisitionService(kind))
 	if err!=nil || !cfg.canRequest() { writeProblem(w,503,"Acquisition configuration unavailable","");return }
 	resource, field, term:="movie","tmdbId","tmdb:"
 	if kind=="series" { resource,field,term="series","tvdbId","tvdb:" }
