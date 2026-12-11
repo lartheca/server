@@ -84,6 +84,7 @@ func (s *Server) probeVideo(w http.ResponseWriter,r *http.Request){
 type playbackOptions struct {
 	Mode string `json:"mode"`
 	VideoCodec string `json:"video_codec"`
+	Adaptive bool `json:"adaptive"`
 	AudioStreamIndex *int32 `json:"audio_stream_index"`
 	SubtitleStreamIndex *int32 `json:"subtitle_stream_index"`
 	StartPositionMs int64 `json:"start_position_ms"`
@@ -102,6 +103,10 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 		if err:=dec.Decode(&opt);err!=nil || dec.Decode(new(any))!=io.EOF{
 			writeProblem(w,400,"Invalid playback options","");return opt,false
 		}
+	}
+	if opt.Adaptive && (opt.Mode != "hls" || (opt.VideoCodec != "" && opt.VideoCodec != "h264")) {
+		writeProblem(w, 400, "Adaptive playback requires H.264 HLS", "")
+		return opt, false
 	}
 	if opt.SubtitleStreamIndex != nil && (*opt.SubtitleStreamIndex < 0 || *opt.SubtitleStreamIndex == 2147483647 || opt.Mode == "direct_play" || opt.StartPositionMs != 0) {
 		writeProblem(w, 400, "Invalid subtitle stream selection", "")
@@ -127,6 +132,10 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 	case "hls":
 		if opt.MaxHeight==0{opt.MaxHeight=720}
 		if opt.MaxBitrate==0{opt.MaxBitrate=map[int32]int64{360:800000,480:1500000,720:3000000,1080:6000000}[opt.MaxHeight]}
+		if opt.Adaptive && (opt.MaxHeight < 480 || opt.MaxBitrate < 1500000) {
+			writeProblem(w, 400, "Adaptive playback quality too low", "")
+			return opt, false
+		}
 		if opt.MaxHeight!=360 && opt.MaxHeight!=480 && opt.MaxHeight!=720 && opt.MaxHeight!=1080 || opt.MaxBitrate<500000 || opt.MaxBitrate>12000000{
 			writeProblem(w,400,"Unsupported HLS quality","");return opt,false
 		}
@@ -173,6 +182,7 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 		request.VideoCodec="h264"
 		if opt.VideoCodec=="hevc"{request.VideoCodec="hevc"}
 		if opt.Mode=="direct_stream"{request.VideoCodec="copy"}
+		if opt.Adaptive { request.VideoCodec = "h264_adaptive" }
 		request.AudioCodec="aac"
 		if opt.AudioStreamIndex != nil {
 			request.AudioStreamIndex = *opt.AudioStreamIndex + 1
@@ -187,7 +197,7 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	}
 	result,err:=client.StartSession(ctx,request)
 	if err != nil {
-		if (opt.AudioStreamIndex != nil || opt.SubtitleStreamIndex != nil || opt.StartPositionMs > 0) && status.Code(err) == codes.InvalidArgument {
+		if (opt.Adaptive || opt.AudioStreamIndex != nil || opt.SubtitleStreamIndex != nil || opt.StartPositionMs > 0) && status.Code(err) == codes.InvalidArgument {
 			writeProblem(w, 422, "Requested playback options unavailable", "")
 			return
 		}

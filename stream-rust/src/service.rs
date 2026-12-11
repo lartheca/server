@@ -113,7 +113,7 @@ impl EngineService for Engine {
         let id = match mode {
             Mode::DirectPlay => self.sessions.open(req.streaming_token, path, mode).await,
             Mode::Hls => {
-                if !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy")
+                if !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy" | "h264_adaptive")
                     || !matches!(req.audio_codec.as_str(), "" | "aac") {
                     return Err(Status::invalid_argument("unsupported HLS options"));
                 }
@@ -125,13 +125,17 @@ impl EngineService for Engine {
                 let subtitle_stream_index = selected_subtitle_index(req.subtitle_stream_index, req.start_position_ms, &info)?;
                 let tone_map = first.is_some_and(|s| s.hdr);
                 let hevc = req.video_codec == "hevc";
+                let adaptive = req.video_codec == "h264_adaptive";
+                if adaptive && (!first.is_some_and(|s| s.height >= 480) || req.max_height < 480 || req.max_bitrate_bps < 1_500_000) {
+                    return Err(Status::invalid_argument("adaptive HLS requires at least 480p and 1500000 bps"));
+                }
                 if copy_video {
                     if !first.is_some_and(|s| s.codec == "h264" && !s.hdr) {
                         return Err(Status::failed_precondition("Direct Stream requires compatible SDR H.264 video"));
                     }
                 }
                 let policy = std::env::var("LARTHECA_HARDWARE_ACCEL").unwrap_or_else(|_| "auto".into());
-                let encoder = if copy_video || policy == "software" {
+                let encoder = if copy_video || adaptive || policy == "software" {
                     crate::hardware::Encoder::Software
                 } else {
                     // H.264 support does not imply HEVC support on the same GPU.
@@ -145,6 +149,7 @@ impl EngineService for Engine {
                     copy_video,
                     encoder,
                     hevc,
+                    adaptive,
                     tone_map,
                     audio_stream_index,
                     subtitle_stream_index,

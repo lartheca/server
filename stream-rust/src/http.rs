@@ -150,7 +150,7 @@ async fn hls_asset(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    if asset != "index.m3u8" && asset != "init.mp4" && asset != "subtitles.vtt" && !crate::transcode::valid_segment(&asset) {
+    if !crate::transcode::valid_hls_asset(&asset) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Some(token) = token_from(&headers, q) else {
@@ -187,7 +187,7 @@ async fn hls_asset(
             .header(header::CACHE_CONTROL, "no-store")
             .body(Body::empty()).unwrap(),
     };
-    if asset == "index.m3u8" {
+    if asset == "index.m3u8" || crate::transcode::variant_playlist(&asset) {
         if meta.len() > 1024 * 1024 {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
@@ -207,7 +207,7 @@ async fn hls_asset(
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             } else if line.starts_with('#') || line.is_empty() {
                 playlist.push_str(line);
-            } else if crate::transcode::valid_segment(line) {
+            } else if crate::transcode::valid_segment(line) || (asset == "index.m3u8" && crate::transcode::variant_playlist(line)) {
                 playlist.push_str(line);
                 playlist.push_str("?token=");
                 playlist.push_str(&token);

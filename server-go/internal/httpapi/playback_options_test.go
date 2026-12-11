@@ -86,3 +86,20 @@ func TestPlaybackSubtitleIndex(t *testing.T) {
         }
     }
 }
+
+func TestAdaptivePlaybackOptions(t *testing.T) {
+    for _, tc := range []struct{ body string; ok bool }{
+        {`{"mode":"hls","adaptive":true}`, true},
+        {`{"mode":"hls","adaptive":true,"video_codec":"h264","max_height":480}`, true},
+        {`{"mode":"hls","adaptive":true,"video_codec":"hevc"}`, false},
+        {`{"mode":"hls","adaptive":true,"max_height":360}`, false},
+        {`{"mode":"hls","adaptive":true,"max_bitrate_bps":1000000}`, false},
+        {`{"mode":"direct_stream","adaptive":true}`, false},
+    } {
+        w := httptest.NewRecorder()
+        got, ok := readPlaybackOptions(w, httptest.NewRequest("POST", "/playback", strings.NewReader(tc.body)))
+        if ok != tc.ok || ok && !got.Adaptive {
+            t.Fatalf("%s: got %+v, %v", tc.body, got, ok)
+        }
+    }
+}

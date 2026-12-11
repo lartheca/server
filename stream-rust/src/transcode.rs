@@ -33,6 +33,7 @@ pub struct HlsOptions {
     pub copy_video: bool,
     pub encoder: crate::hardware::Encoder,
     pub hevc: bool,
+    pub adaptive: bool,
     pub tone_map: bool,
     pub audio_stream_index: Option<i32>,
     pub subtitle_stream_index: Option<i32>,
@@ -46,6 +47,9 @@ pub async fn start(
 ) -> anyhow::Result<Arc<HlsJob>> {
     let HlsOptions { height, bitrate, copy_video, .. } = options;
     let permit = slots.try_acquire_owned()?;
+    if options.adaptive && (options.copy_video || options.hevc || options.encoder != crate::hardware::Encoder::Software || height < 480 || bitrate < 1_500_000) {
+        anyhow::bail!("unsupported adaptive HLS options");
+    }
     if !copy_video {
     match height {
         360 | 480 | 720 | 1080 => height,
@@ -101,7 +105,7 @@ pub async fn start(
                 result = child.wait() => {
                     match result {
                         Ok(status) if status.success() => {
-                            if playlist_ready(&work_dir).await {
+                            if publish_playlist_if_ready(&work_dir, active_options).await {
                                 published.store(true, Ordering::Release);
                                 tokio::select! {
                                     _ = stopped.changed() => {},
@@ -142,7 +146,7 @@ pub async fn start(
                         tracing::warn!("HLS cache budget exceeded");
                         break;
                     }
-                    if !published.load(Ordering::Acquire) && playlist_ready(&work_dir).await {
+                    if !published.load(Ordering::Acquire) && publish_playlist_if_ready(&work_dir, active_options).await {
                         published.store(true, Ordering::Release);
                     }
                 }
@@ -199,6 +203,9 @@ async fn extract_subtitle(input: &Path, dir: &Path, index: i32) -> anyhow::Resul
 }
 
 fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
+    if options.adaptive {
+        return adaptive_command(input, dir, options);
+    }
     let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map, audio_stream_index, start_position_ms, .. } = options;
     let mut command = Command::new("ffmpeg");
     command
@@ -255,6 +262,66 @@ fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
     command
 }
 
+fn low_bitrate(options: HlsOptions) -> i64 {
+    800_000.min(options.bitrate / 2)
+}
+
+fn adaptive_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
+    let mut command = Command::new("ffmpeg");
+    command.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
+    if options.start_position_ms > 0 {
+        command.arg("-ss").arg(format!("{}.{:03}", options.start_position_ms / 1000, options.start_position_ms % 1000));
+    }
+    command.arg("-i").arg(input);
+    let audio_map = options.audio_stream_index.map_or_else(|| "0:a:0?".to_string(), |index| format!("0:{index}"));
+    // Both outputs share one FFmpeg process, decoder, slot and cache budget.
+    // Closed GOPs and identical forced keyframe times align the renditions.
+    for (name, height, bitrate) in [("low", 360, low_bitrate(options)), ("high", options.height, options.bitrate)] {
+        command.args(["-map", "0:V:0", "-map"]).arg(&audio_map)
+            .args(["-sn", "-dn", "-map_metadata", "-1", "-c:v", "libx264", "-preset", "veryfast", "-vf"])
+            .arg(video_filter(crate::hardware::Encoder::Software, height, options.tone_map))
+            .arg("-b:v").arg(bitrate.to_string())
+            .arg("-maxrate").arg(bitrate.to_string())
+            .arg("-bufsize").arg((bitrate * 2).to_string())
+            .args(["-threads", "2", "-flags", "+cgop", "-sc_threshold", "0", "-force_key_frames", "expr:gte(t,n_forced*4)"]);
+        if options.tone_map {
+            command.args(["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]);
+        }
+        command.args(["-c:a", "aac", "-b:a", "128k", "-ac", "2", "-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
+            "-hls_playlist_type", "event", "-hls_flags", "temp_file+independent_segments", "-hls_segment_filename"])
+            .arg(dir.join(format!("{name}-seg-%06d.ts")))
+            .arg(dir.join(format!("{name}.m3u8")));
+    }
+    command
+}
+
+async fn publish_playlist_if_ready(dir: &Path, options: HlsOptions) -> bool {
+    if !options.adaptive {
+        return playlist_ready(dir).await;
+    }
+    for name in ["low", "high"] {
+        let path = dir.join(format!("{name}.m3u8"));
+        if !tokio::fs::symlink_metadata(path).await.is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return false;
+        }
+    }
+    // Budget estimates include AAC and container overhead. Exact peak
+    // bandwidth may vary with source content and encoder rate control.
+    let bandwidth = |video: i64| (video + 128_000) * 13 / 10;
+    let master = format!("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH={}\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH={}\nhigh.m3u8\n", bandwidth(low_bitrate(options)), bandwidth(options.bitrate));
+    tokio::fs::write(dir.join("index.m3u8"), master).await.is_ok()
+}
+
+pub fn variant_playlist(name: &str) -> bool {
+    matches!(name, "low.m3u8" | "high.m3u8")
+}
+
+pub fn valid_hls_asset(name: &str) -> bool {
+    matches!(name, "index.m3u8" | "init.mp4" | "subtitles.vtt")
+        || variant_playlist(name) || valid_segment(name)
+}
+
 // The cache budget is an operator setting, not a client request.
 fn cache_limit() -> anyhow::Result<u64> {
     let gib = match std::env::var("LARTHECA_TRANSCODE_CACHE_GIB") {
@@ -280,6 +347,10 @@ fn video_filter(encoder: crate::hardware::Encoder, height: i32, tone_map: bool) 
 }
 
 pub fn valid_segment(name: &str) -> bool {
+    if let Some(segment) = name.strip_prefix("low-").or_else(|| name.strip_prefix("high-")) {
+        return segment.len() == 13 && segment.starts_with("seg-") && segment.ends_with(".ts")
+            && segment.as_bytes()[4..10].iter().all(u8::is_ascii_digit);
+    }
     name.starts_with("seg-") && (name.len() == 13 && name.ends_with(".ts")
         || name.len() == 14 && name.ends_with(".m4s"))
         && name.as_bytes()[4..10].iter().all(u8::is_ascii_digit)
@@ -292,7 +363,7 @@ mod tests {
     async fn fallback_discards_partial_output_before_publication() {
         let options = HlsOptions {
             height: 360, bitrate: 800_000, copy_video: false,
-            encoder: crate::hardware::Encoder::Nvenc, hevc: true, tone_map: false, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
+            encoder: crate::hardware::Encoder::Nvenc, hevc: true, adaptive: false, tone_map: false, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
         };
         assert!(can_retry_in_software(options, false));
         assert!(!can_retry_in_software(options, true));
@@ -353,7 +424,7 @@ mod tests {
             assert!(status.success());
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder: crate::hardware::Encoder::Software, hevc: false,
+                encoder: crate::hardware::Encoder::Software, hevc: false, adaptive: false,
                 tone_map: true, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
@@ -375,7 +446,7 @@ mod tests {
         for encoder in [crate::hardware::Encoder::Software, crate::hardware::Encoder::Nvenc] {
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder, hevc: true, tone_map: false, audio_stream_index: Some(4), subtitle_stream_index: None, start_position_ms: 12345,
+                encoder, hevc: true, adaptive: false, tone_map: false, audio_stream_index: Some(4), subtitle_stream_index: None, start_position_ms: 12345,
             };
             let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
             let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
@@ -409,7 +480,7 @@ mod tests {
             tokio::fs::create_dir(&dir).await.unwrap();
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder: crate::hardware::Encoder::Software, hevc, tone_map: false, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
+                encoder: crate::hardware::Encoder::Software, hevc, adaptive: false, tone_map: false, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
                 hls_command(&input, &dir, options).status()).await.unwrap().unwrap();
@@ -432,9 +503,45 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn adaptive_hls_has_aligned_variants() {
+        if !matches!(std::process::Command::new("ffmpeg").arg("-version").output(),
+            Ok(output) if output.status.success()) {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("input.mkv");
+        let dir = temp.path().join("hls");
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let status = Command::new("ffmpeg").kill_on_drop(true)
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=854x480:rate=25:duration=5",
+                "-c:v", "libx264", "-threads", "2"]).arg(&input).status().await.unwrap();
+        assert!(status.success());
+        let options = HlsOptions {
+            height: 480, bitrate: 1_500_000, copy_video: false,
+            encoder: crate::hardware::Encoder::Software, hevc: false, adaptive: true,
+            tone_map: false, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
+        };
+        assert!(!publish_playlist_if_ready(&dir, options).await);
+        assert!(tokio::time::timeout(Duration::from_secs(30), hls_command(&input, &dir, options).status()).await.unwrap().unwrap().success());
+        assert!(publish_playlist_if_ready(&dir, options).await);
+        let master = tokio::fs::read_to_string(dir.join("index.m3u8")).await.unwrap();
+        assert!(master.contains("low.m3u8") && master.contains("high.m3u8"));
+        let low = tokio::fs::read_to_string(dir.join("low.m3u8")).await.unwrap();
+        let high = tokio::fs::read_to_string(dir.join("high.m3u8")).await.unwrap();
+        assert_eq!(low.lines().filter(|l| l.starts_with("#EXTINF:")).collect::<Vec<_>>(),
+            high.lines().filter(|l| l.starts_with("#EXTINF:")).collect::<Vec<_>>());
+        assert!(low.contains("low-seg-000000.ts") && high.contains("high-seg-000000.ts"));
+    }
+
     #[test]
     fn only_generated_segment_names_are_allowed() {
         assert!(valid_segment("seg-000001.ts"));
+        assert!(valid_segment("low-seg-000001.ts"));
+        assert!(valid_segment("high-seg-000001.ts"));
+        assert!(!valid_segment("low-seg-000001.m4s"));
+        assert!(!valid_segment("other-seg-000001.ts"));
+        assert!(!valid_hls_asset("../low.m3u8"));
         assert!(valid_segment("seg-000001.m4s"));
         assert!(!valid_segment("seg-000001.m4s.tmp"));
         assert!(!valid_segment("seg-00000x.m4s"));
