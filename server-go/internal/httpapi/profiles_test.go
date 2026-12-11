@@ -84,6 +84,26 @@ func TestBootstrapProfileAdminHTTP(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &unlock); err != nil || unlock.Token == "" {
 		t.Fatal("missing unlock")
 	}
+	call(http.MethodGet, "/profile/unlock", node, "", session.Token, "", 403)
+	call(http.MethodGet, "/profile/unlock", node, "", session.Token, unlock.Token, 204)
+	call(http.MethodPost, "/profile/unlock", other, "", session.Token, unlock.Token, 401)
+	rec = call(http.MethodPost, "/profile/unlock", node, "", session.Token, unlock.Token, 200)
+	var renewed struct {
+		Expires time.Time `json:"expires_at"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &renewed); err != nil || renewed.Expires.Before(time.Now().Add(time.Hour)) {
+		t.Fatal("unlock was not extended beyond the old fifteen-minute window")
+	}
+	resolved, err := db.ResolveDeviceSession(ctx, node, session.Token, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renewed.Expires.After(resolved.ExpiresAt) {
+		t.Fatal("unlock exceeds device session expiry")
+	}
+	if _, err := db.RenewProfileUnlock(ctx, resolved, unlock.Token, renewed.Expires.Add(time.Second)); err == nil {
+		t.Fatal("expired unlock was renewed")
+	}
 	call(http.MethodGet, "/profile/language", node, "", session.Token, "", 403)
 	rec = call(http.MethodGet, "/profile/language", node, "", session.Token, unlock.Token, 200)
 	if !strings.Contains(rec.Body.String(), `"language":""`) {
