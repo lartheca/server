@@ -1723,9 +1723,9 @@ paths:
                   properties:
                     id: { type: integer }
                     title: { type: string }
-                    minSize: { type: number, nullable: true }
-                    maxSize: { type: number, nullable: true }
-                    preferredSize: { type: number, nullable: true }
+                    minSize: { type: [number, "null"] }
+                    maxSize: { type: [number, "null"] }
+                    preferredSize: { type: [number, "null"] }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1747,8 +1747,8 @@ paths:
               properties:
                 id: { type: integer, minimum: 1 }
                 min: { type: number, minimum: 0 }
-                max: { type: number, nullable: true }
-                preferred: { type: number, nullable: true }
+                max: { type: [number, "null"] }
+                preferred: { type: [number, "null"] }
                 confirmed: { type: boolean }
       responses:
         "204": { description: Provider accepted the change }
