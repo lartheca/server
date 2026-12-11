@@ -1868,6 +1868,7 @@ paths:
                   service: { type: string, enum: [radarr, sonarr] }
                   stage: { type: string, enum: [searching, waiting, queued, downloading, paused, importing, import_blocked, failed, attention, queue_unknown, tracking_unavailable, file_present] }
                   active_transfers: { type: integer, minimum: 0 }
+                  warning_code: { type: string, enum: [client_unavailable, storage_full, storage_permission, storage_or_import_path, transfer_stalled, unknown] }
                   progress: { type: number, minimum: 0, maximum: 1, description: Fraction of active transfers completed by size }
                   size_bytes: { type: number, minimum: 0 }
                   remaining_bytes: { type: number, minimum: 0 }
