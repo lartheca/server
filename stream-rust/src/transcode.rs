@@ -1,7 +1,8 @@
-//! One bounded software HLS job. Output is private until a session owns it.
+//! One bounded HLS job. Assets are private until the first playlist is ready.
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::process::Command;
@@ -10,7 +11,13 @@ use tokio::sync::{Semaphore, watch};
 pub struct HlsJob {
     pub dir: PathBuf,
     stop: watch::Sender<bool>,
+    ready: Arc<AtomicBool>,
+}
 
+impl HlsJob {
+    pub fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for HlsJob {
@@ -67,7 +74,11 @@ pub async fn start(
     };
     let (stop, mut stopped) = watch::channel(false);
     let work_dir = dir.clone();
+    let input = input.to_path_buf();
+    let ready = Arc::new(AtomicBool::new(false));
+    let published = Arc::clone(&ready);
     tokio::spawn(async move {
+        let mut active_options = options;
         let _permit = permit;
         // Bound runtime and output footprint. The event playlist retains
         // earlier segments, so the first implementation is not unlimited.
@@ -79,13 +90,35 @@ pub async fn start(
                 _ = stopped.changed() => break,
                 _ = &mut deadline => break,
                 result = child.wait() => {
-                    if result.is_ok_and(|status| status.success()) {
-                        tokio::select! {
-                            _ = stopped.changed() => {},
-                            _ = &mut deadline => {},
+                    match result {
+                        Ok(status) if status.success() => {
+                            if playlist_ready(&work_dir).await {
+                                published.store(true, Ordering::Release);
+                                tokio::select! {
+                                    _ = stopped.changed() => {},
+                                    _ = &mut deadline => {},
+                                }
+                            }
+                            break;
                         }
+                        Ok(_) if can_retry_in_software(active_options, published.load(Ordering::Acquire)) => {
+                            // No asset has been exposed yet; discard the entire failed
+                            // attempt before changing encoder. Never switch mid-stream.
+                            tracing::warn!(encoder = ?active_options.encoder, "HLS hardware startup failed; retrying in software");
+                            active_options.encoder = crate::hardware::Encoder::Software;
+                            if clear_output(&work_dir).await.is_err() {
+                                break;
+                            }
+                            if *stopped.borrow() {
+                                break;
+                            }
+                            match hls_command(&input, &work_dir, active_options).spawn() {
+                                Ok(retry) => child = retry,
+                                Err(_) => break,
+                            }
+                        }
+                        _ => break,
                     }
-                    break;
                 }
                 _ = tick.tick() => {
                     let mut total = 0u64;
@@ -100,6 +133,9 @@ pub async fn start(
                         tracing::warn!("HLS cache budget exceeded");
                         break;
                     }
+                    if !published.load(Ordering::Acquire) && playlist_ready(&work_dir).await {
+                        published.store(true, Ordering::Release);
+                    }
                 }
             }
         }
@@ -107,7 +143,25 @@ pub async fn start(
         let _ = child.wait().await;
         let _ = tokio::fs::remove_dir_all(&work_dir).await;
     });
-    Ok(Arc::new(HlsJob { dir, stop }))
+    Ok(Arc::new(HlsJob { dir, stop, ready }))
+}
+
+fn can_retry_in_software(options: HlsOptions, published: bool) -> bool {
+    !published && !options.copy_video && options.encoder != crate::hardware::Encoder::Software
+}
+
+async fn playlist_ready(dir: &Path) -> bool {
+    tokio::fs::symlink_metadata(dir.join("index.m3u8"))
+        .await
+        .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+}
+
+async fn clear_output(dir: &Path) -> std::io::Result<()> {
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        tokio::fs::remove_file(entry.path()).await?;
+    }
+    Ok(())
 }
 
 fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
@@ -192,6 +246,31 @@ pub fn valid_segment(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn fallback_discards_partial_output_before_publication() {
+        let options = HlsOptions {
+            height: 360, bitrate: 800_000, copy_video: false,
+            encoder: crate::hardware::Encoder::Nvenc, hevc: true, tone_map: false,
+        };
+        assert!(can_retry_in_software(options, false));
+        assert!(!can_retry_in_software(options, true));
+        assert!(!can_retry_in_software(HlsOptions {
+            encoder: crate::hardware::Encoder::Software, ..options
+        }, false));
+        assert!(!can_retry_in_software(HlsOptions { copy_video: true, ..options }, false));
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        tokio::fs::write(dir.join("init.mp4"), b"partial").await.unwrap();
+        tokio::fs::write(dir.join("seg-000000.m4s.tmp"), b"partial").await.unwrap();
+        assert!(!playlist_ready(dir).await);
+        clear_output(dir).await.unwrap();
+        assert!(dir.is_dir());
+        assert!(!dir.join("init.mp4").exists());
+        assert!(!dir.join("seg-000000.m4s.tmp").exists());
+        tokio::fs::write(dir.join("index.m3u8"), b"#EXTM3U").await.unwrap();
+        assert!(playlist_ready(dir).await);
+    }
+
     #[test]
     fn command_uses_playable_video_and_codec_specific_options() {
         for encoder in [crate::hardware::Encoder::Software, crate::hardware::Encoder::Nvenc] {

@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Failed hardware HLS startup retries once in software before publishing any playlist or segment. Partial output is discarded first; once assets are published, the encoder never changes within that session.
+
 - HLS regression tests exercise the real software FFmpeg command for H.264 MPEG-TS and HEVC fragmented MP4, including playlist and codec checks. Transcoding ignores attached cover art and explicitly signals BT.709 limited-range SDR after tone mapping.
 
 - HEVC HLS can use VAAPI, QSV, NVENC or VideoToolbox after an independent HEVC encode probe. Unsupported accelerators fall back to libx265; HDR tone mapping remains software-only. Real-device and runtime failure recovery validation are pending.

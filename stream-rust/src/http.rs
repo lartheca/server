@@ -165,6 +165,16 @@ async fn hls_asset(
     if grant.mode != Mode::Hls {
         return StatusCode::NOT_FOUND.into_response();
     }
+    // A hardware attempt may be replaced before publication. Keep every
+    // asset private until a playlist has been produced by the chosen encoder.
+    if !job.is_ready() {
+        return Response::builder()
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+            .header(header::RETRY_AFTER, "2")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::empty())
+            .unwrap();
+    }
     let path = job.dir.join(&asset);
     let meta = match tokio::fs::symlink_metadata(&path).await {
         Ok(meta) if meta.is_file() => meta,
