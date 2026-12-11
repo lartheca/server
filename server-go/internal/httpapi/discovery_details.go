@@ -213,6 +213,7 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 		"tagline": details.Tagline, "runtime": runtime, "genres": genres, "studios": studios,
 		"backdrop_id": registerArtwork(details.BackdropPath, "w780", session.ID, unlock[0]),
 		"rating": details.VoteAverage, "trailer_key": selectTrailer(details.Videos.Results, r.URL.Query().Get("language")),
+		"can_request": s.acquisitionAllowed(r.Context(), session, unlock[0], kind),
 		"collection": collection, "cast": credits(details.Credits.Cast, 20, true),
 		"crew": credits(details.Credits.Crew, 30, false),
 		"similar": related(details.Similar), "recommendations": related(details.Recommendations),
