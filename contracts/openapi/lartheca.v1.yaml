@@ -1417,17 +1417,132 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /admin/integrations/{service}/configuration:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getIntegrationConfiguration
+      summary: Read administrator configuration without credentials
+      responses:
+        "200":
+          description: Redacted configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, managed_by_environment]
+                properties:
+                  configured: { type: boolean }
+                  managed_by_environment: { type: boolean }
+                  url: { type: string }
+                  username: { type: string }
+                  root_folder: { type: string }
+                  quality_profile_id: { type: integer }
+                  allow_private_http: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+    put:
+      tags: [system]
+      operationId: saveIntegrationConfiguration
+      summary: Verify and encrypt administrator configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, credential]
+              properties:
+                url: { type: string, format: uri, maxLength: 1024 }
+                credential: { type: string, format: password, writeOnly: true, maxLength: 1024 }
+                username: { type: string, maxLength: 128 }
+                root_folder: { type: string, maxLength: 1024 }
+                quality_profile_id: { type: integer, minimum: 0 }
+                allow_private_http: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+    delete:
+      tags: [system]
+      operationId: deleteIntegrationConfiguration
+      summary: Delete encrypted integration configuration
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+  /admin/integrations/{service}/test:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    post:
+      tags: [system]
+      operationId: testIntegrationConfiguration
+      summary: Test proposed configuration without saving it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, credential]
+              properties:
+                url: { type: string, format: uri, maxLength: 1024 }
+                credential: { type: string, format: password, writeOnly: true, maxLength: 1024 }
+                username: { type: string, maxLength: 128 }
+                root_folder: { type: string, maxLength: 1024 }
+                quality_profile_id: { type: integer, minimum: 0 }
+                allow_private_http: { type: boolean }
+      responses:
+        "204": { description: Connection successful }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+
   /admin/integrations/{service}/status:
     get:
       tags: [system]
       operationId: getArrIntegrationStatus
-      summary: Test an operator-configured integration without returning secrets
+      summary: Test an administrator-configured integration without returning secrets
       security: [{ bearerAuth: [] }]
       parameters:
         - name: service
           in: path
           required: true
-          schema: { type: string, enum: [prowlarr, sonarr, radarr] }
+          schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent] }
         - name: X-Lartheca-Profile-Unlock
           in: header
           required: true
@@ -1444,6 +1559,9 @@ paths:
                   configured: { type: boolean }
                   connected: { type: boolean }
                   can_request: { type: boolean }
+                  download_speed: { type: integer, minimum: 0, description: Bytes per second }
+                  upload_speed: { type: integer, minimum: 0, description: Bytes per second }
+                  active_downloads: { type: integer, minimum: 0 }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: Unknown integration }
