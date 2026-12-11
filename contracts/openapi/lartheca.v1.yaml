@@ -1213,6 +1213,68 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /accounts/{accountId}/profiles:
+    get:
+      tags: [accounts]
+      operationId: listManagedProfiles
+      summary: List profiles of an account
+      description: Requires an active administrator session and PIN-protected main-profile unlock. Returns profile metadata only, never credential material.
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Managed profiles
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Profile" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /accounts/{accountId}/profiles/{profileId}/restriction:
+    patch:
+      tags: [accounts]
+      operationId: updateManagedProfileAge
+      summary: Update a secondary profile age restriction
+      description: Only an unlocked administrator can update ordinary accounts' secondary profiles. Main profiles and administrator accounts are excluded. Existing target unlocks are invalidated. Classification filtering remains subject to server support; the restriction is not a library grant.
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: profileId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [max_age]
+              properties:
+                max_age: { type: [integer, "null"], minimum: 0, maximum: 21 }
+      responses:
+        "204": { description: Restriction updated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /devices:
     get:
       tags: [devices]
