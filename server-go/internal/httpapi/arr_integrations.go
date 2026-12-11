@@ -56,12 +56,12 @@ func configuredArr(service string) (arrConfig, error) {
 		return cfg, errArrConfig
 	}
 	quality, _ := strconv.Atoi(os.Getenv(prefix + "QUALITY_PROFILE_ID"))
-	cfg = arrConfig{service: service, base: base, key: key, root: strings.TrimSpace(os.Getenv(prefix + "ROOT_FOLDER")), quality: quality}
+	cfg = arrConfig{service: service, base: base, key: key, root: strings.TrimSpace(os.Getenv(prefix + "ROOT_FOLDER")), quality: quality, enableRequests: os.Getenv("LARTHECA_ACQUISITIONS_ENABLED") == "true"}
 	return cfg, nil
 }
 
 func (cfg arrConfig) canRequest() bool {
-	return (cfg.enableRequests || os.Getenv("LARTHECA_ACQUISITIONS_ENABLED") == "true") &&
+	return cfg.enableRequests &&
 		(cfg.service == "radarr" || cfg.service == "sonarr") && cfg.root != "" && cfg.quality > 0
 }
 
