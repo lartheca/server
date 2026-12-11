@@ -970,15 +970,39 @@ mod tests {
             "videotoolbox" => Encoder::VideoToolbox,
             _ => panic!("test backend must be vaapi, qsv, nvenc or videotoolbox"),
         };
+        let height: i32 = std::env::var("LARTHECA_TEST_OUTPUT_HEIGHT")
+            .unwrap_or_else(|_| "480".to_owned())
+            .parse()
+            .expect("LARTHECA_TEST_OUTPUT_HEIGHT must be 480, 720 or 1080");
+        assert!(matches!(height, 480 | 720 | 1080), "unsupported test output height");
+        let pipeline = std::env::var("LARTHECA_TEST_HDR_PIPELINE")
+            .unwrap_or_else(|_| "gpu".to_owned());
+        assert!(pipeline == "gpu" || (pipeline == "hybrid" && encoder == Encoder::VideoToolbox),
+            "hybrid test is supported only with VideoToolbox");
+        let gpu_tone_map = pipeline == "gpu";
+        let bitrate = match height {
+            480 => 1_500_000,
+            720 => 3_000_000,
+            _ => 6_000_000,
+        };
         let input = PathBuf::from(std::env::var_os("LARTHECA_TEST_HDR_SAMPLE")
             .expect("set LARTHECA_TEST_HDR_SAMPLE to a short HDR10 or HLG clip"));
         let (info, hdr) = crate::probe::probe_with_hdr(Path::new("ffprobe"), &input).await.unwrap();
         assert!((4_000..=20_000).contains(&info.duration_ms), "use a 4-20 second clip");
-        assert!(info.streams.iter().any(|s| s.kind == crate::pb::StreamKind::Video as i32 && s.height >= 480),
-            "sample must be at least 480p");
+        assert!(info.streams.iter().any(|s| s.kind == crate::pb::StreamKind::Video as i32 && s.height >= height),
+            "sample must be at least {height}p");
         assert!(encoder.supports_tone_map(hdr), "sample HDR metadata is not compatible with {backend}: {hdr:?}");
         if encoder == Encoder::VideoToolbox {
-            assert!(info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32).is_some_and(|s| s.codec == "hevc"), "Apple HDR sample must be 10-bit HEVC");
+            assert!(cfg!(target_os = "macos"), "run Apple HDR testing natively on macOS");
+            assert!(info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32).is_some_and(|s| s.codec == "hevc"), "Apple HDR sample must be HEVC");
+            let input_probe = Command::new("ffprobe")
+                .kill_on_drop(true)
+                .args(["-v", "error", "-select_streams", "v:0", "-show_entries",
+                    "stream=pix_fmt", "-of", "default=nw=1:nk=1"])
+                .arg(&input).output().await.unwrap();
+            assert!(input_probe.status.success());
+            let pixel_format = String::from_utf8_lossy(&input_probe.stdout);
+            assert_eq!(pixel_format.trim(), "yuv420p10le", "Apple HDR sample must be 10-bit 4:2:0 HEVC");
         }
         let temp = tempfile::tempdir().unwrap();
         for hevc in [false, true] {
@@ -987,14 +1011,14 @@ mod tests {
                 let dir = temp.path().join(format!("{codec}-{adaptive}"));
                 tokio::fs::create_dir(&dir).await.unwrap();
                 let options = HlsOptions {
-                    height: 480,
-                    bitrate: 1_500_000,
+                    height,
+                    bitrate,
                     copy_video: false,
                     encoder,
                     hevc,
                     adaptive,
                     tone_map: true,
-                    gpu_tone_map: true,
+                    gpu_tone_map,
                     dynamic_tone_map: false, apple_decode: false, apple_surfaces: false,
                     audio_stream_index: None,
                     subtitle_stream_index: None,
@@ -1003,22 +1027,28 @@ mod tests {
                 };
                 let mut cmd = hls_command(&input, &dir, options);
                 cmd.stderr(Stdio::inherit());
-                let status = tokio::time::timeout(Duration::from_secs(90), cmd.status())
-                    .await.expect("GPU command timed out").unwrap();
-                assert!(status.success(), "{backend}: {codec}, adaptive={adaptive}");
+                let started = std::time::Instant::now();
+                let status = tokio::time::timeout(Duration::from_secs(180), cmd.status())
+                    .await.expect("HDR command timed out").unwrap();
+                let elapsed = started.elapsed().as_secs_f64();
+                assert!(status.success(), "{backend}/{pipeline}: {codec}, adaptive={adaptive}");
+                println!(
+                    "HDR matrix backend={backend} pipeline={pipeline} codec={codec} adaptive={adaptive} height={height} elapsed={elapsed:.2}s speed={:.2}x",
+                    info.duration_ms as f64 / 1000.0 / elapsed.max(0.001)
+                );
                 assert!(publish_playlist_if_ready(&dir, options).await);
                 if adaptive {
                     assert_eq!(adaptive_alignment(&dir, true).await, Alignment::Aligned);
                 }
                 let playlists: &[(&str, i32)] = if adaptive {
-                    &[("low.m3u8", 360), ("high.m3u8", 480)]
+                    &[("low.m3u8", 360), ("high.m3u8", height)]
                 } else {
-                    &[("index.m3u8", 480)]
+                    &[("index.m3u8", height)]
                 };
                 for (playlist, height) in playlists {
                     let output = Command::new("ffprobe").kill_on_drop(true)
                         .args(["-v", "error", "-select_streams", "v:0", "-show_entries",
-                            "stream=codec_name,height,color_space,color_transfer,color_primaries,color_range",
+                            "stream=codec_name,height,pix_fmt,color_space,color_transfer,color_primaries,color_range",
                             "-of", "default=nw=1"])
                         .arg(dir.join(playlist)).output().await.unwrap();
                     assert!(output.status.success());
@@ -1027,6 +1057,9 @@ mod tests {
                         "color_space=bt709".into(), "color_transfer=bt709".into(),
                         "color_primaries=bt709".into(), "color_range=tv".into()] {
                         assert!(metadata.lines().any(|line| line == expected), "{backend}: {playlist}: {metadata}");
+                    }
+                    if encoder == Encoder::VideoToolbox {
+                        assert!(metadata.lines().any(|line| line == "pix_fmt=yuv420p"), "expected 8-bit SDR output: {metadata}");
                     }
                     // Decode actual video, not just container headers.
                     let status = Command::new("ffmpeg").kill_on_drop(true)
