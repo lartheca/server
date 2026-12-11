@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Fix Docker-to-native import of existing completed and pending upload journals: validate identifiers and canonical paths, copy records to the staging directory and remap their root/temp fields without modifying the source or media. Python 3 is required only when journals exist; malformed journals still prevent publication of the native copy.
+
 - Validate generated Apple SDR fixtures for codec, dimensions, 8-bit pixel format and BT.709 signaling before running hardware tests. The Apple output matrix also checks rendition height and decoded pixel format.
 
 - Isolate native launcher HLS cache in a private per-run directory and remove that directory after both server processes stop. Add `make video-apple-selftest` to generate disposable H.264 and HEVC SDR fixtures and run the no-fallback Apple acceptance matrix for each input codec.

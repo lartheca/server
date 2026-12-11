@@ -61,6 +61,23 @@ sqlite3 "$db" "UPDATE media_files SET path='/media/Movies/a.mkv';"
 mkdir -p "$fixture/native/.native.lock"
 reject
 rmdir "$fixture/native/.native.lock"
+# Completed and pending journals are copied with remapped paths and no
+# changes to the source journal or media bytes.
+command -v python3 >/dev/null 2>&1 || { echo "python3 required" >&2; exit 1; }
+python3 - "$fixture/source/uploads" <<'PY'
+import json
+import sys
+from pathlib import Path
+folder = Path(sys.argv[1])
+for i, state in enumerate(("complete", "pending"), 1):
+    uid = f"00000000-0000-0000-0000-{i:012d}"
+    record = dict(id=uid, library_id=uid, owner=uid, device=uid,
+                  filename="a.mkv", size=10, offset=10 if i == 1 else 4,
+                  state=state, indexed=i == 1, root="/media/Movies",
+                  temp="/media/Movies/.lartheca-upload-" + uid + ".part",
+                  digest="a" * 64, touched="2026-01-01T00:00:00Z")
+    (folder / (uid + ".json")).write_text(json.dumps(record))
+PY
 import
 copied="$fixture/native/config/lartheca.db"
 media="$(cd "$LARTHECA_NATIVE_MEDIA_DIR" && pwd -P)"
@@ -70,6 +87,20 @@ media="$(cd "$LARTHECA_NATIVE_MEDIA_DIR" && pwd -P)"
 [ "$(sqlite3 "$db" 'SELECT path FROM media_files;')" = /media/Movies/a.mkv ]
 cmp "$fixture/source/iroh.key" "$fixture/native/config/iroh.key"
 cmp "$fixture/source/provider-vault.key" "$fixture/native/config/provider-vault.key"
+python3 - "$fixture/source/uploads" "$fixture/native/config/uploads" "$media" <<'PY'
+import json
+import sys
+from pathlib import Path
+source, dest, media = map(Path, sys.argv[1:])
+for path in source.glob("*.json"):
+    original = json.loads(path.read_text())
+    actual = json.loads((dest / path.name).read_text())
+    assert original["root"] == "/media/Movies"
+    expected = dict(original, root=str(media / "Movies"),
+                    temp=str(media / "Movies" / Path(original["temp"]).name))
+    assert actual == expected
+assert len(list(dest.glob("*.json"))) == 2
+PY
 reject
 [ "$(sqlite3 "$copied" 'SELECT path FROM media_files;')" = "$media/Movies/a.mkv" ]
 echo "Native import regression checks passed."

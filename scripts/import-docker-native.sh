@@ -59,12 +59,6 @@ done
 for key in iroh.key provider-vault.key; do
     [ "$(wc -c < "$source/$key" | tr -d '[:space:]')" = 32 ] || fail "Invalid source key length: $key"
 done
-# Upload recovery records contain container-absolute paths. Do not copy
-# incomplete or completed-but-unacknowledged records to the new host.
-if [ -d "$source/uploads" ]; then
-    [ -z "$(find "$source/uploads" -name '*.json' -print -quit)" ] ||
-        fail "Upload journals remain. Complete/acknowledge or cancel the uploads in Docker before importing."
-fi
 
 stage="$(mktemp -d "$state/.import.XXXXXXXX")"
 # SQLite's backup API includes committed WAL data. Never copy a live DB file
@@ -103,6 +97,15 @@ COMMIT;"
 cp "$source/iroh.key" "$source/provider-vault.key" "$stage/"
 chmod 600 "$stage/iroh.key" "$stage/provider-vault.key" "$db"
 mkdir "$stage/uploads"
+if [ -L "$source/uploads" ]; then
+    fail "Upload journal directory must not be a symlink."
+fi
+if [ -d "$source/uploads" ]; then
+    if [ -n "$(find "$source/uploads" -name '*.json' -print -quit)" ]; then
+        command -v python3 >/dev/null 2>&1 || fail "python3 is required to import existing upload journals (brew install python)."
+        python3 "$root/scripts/remap-upload-journals.py" "$source/uploads" "$stage/uploads" "$media"
+    fi
+fi
 
 # Ensure no process restarted the Docker source during the copy.
 [ "$(docker inspect -f '{{.State.Running}}' lartheca 2>/dev/null)" = false ] ||
