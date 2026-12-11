@@ -145,6 +145,15 @@ pub fn policy() -> String {
     }
 }
 
+/// Apple tries hardware adaptive encoding automatically. Other backends
+/// retain their experimental opt-in until their device matrix is validated.
+pub fn adaptive_enabled(setting: Option<&str>, macos: bool) -> bool {
+    match setting.map(str::trim).filter(|s| !s.is_empty()) {
+        None => macos,
+        Some(value) => value.eq_ignore_ascii_case("true"),
+    }
+}
+
 pub fn select(available: &[Encoder], policy: &str) -> Encoder {
     if policy == "auto" {
         return available.first().copied().unwrap_or(Encoder::Software);
@@ -198,6 +207,14 @@ mod tests {
         let mut cmd = Command::new("ffmpeg");
         Encoder::Software.encoding_options(&mut cmd);
         assert_eq!(cmd.as_std().get_args().count(), 0);
+    }
+
+    #[test]
+    fn adaptive_policy_defaults_to_apple_and_respects_override() {
+        assert!(adaptive_enabled(None, true));
+        assert!(!adaptive_enabled(None, false));
+        assert!(!adaptive_enabled(Some("false"), true));
+        assert!(adaptive_enabled(Some("true"), false));
     }
 
     #[test]

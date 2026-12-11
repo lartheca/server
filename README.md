@@ -65,7 +65,7 @@ make run-api      # terminal 2
 make check        # fmt, lint, tests for both sides
 ```
 
-Hardware detection runs at startup and uses actual FFmpeg encoding probes per codec. macOS prefers VideoToolbox, Linux probes QSV, VAAPI and NVENC, and unavailable hardware falls back to software. Detection is cached per process. VideoToolbox disallows its implicit software encoder. The selected HLS encoder and any startup fallback are logged; GPU tone mapping and hardware adaptive HLS remain experimental opt-in features.
+Hardware detection runs at startup and uses actual FFmpeg encoding probes per codec. macOS prefers VideoToolbox, Linux probes QSV, VAAPI and NVENC, and unavailable hardware falls back to software. Detection is cached per process. VideoToolbox disallows its implicit software encoder. The selected HLS encoder and any startup fallback are logged; GPU tone mapping and Linux hardware adaptive HLS remain experimental opt-in features. Native Apple adaptive encoding is attempted automatically.
 
 ### Native macOS (Apple Silicon and Intel)
 
@@ -89,7 +89,7 @@ By default, the launcher uses:
 
 Override the native state root with `LARTHECA_NATIVE_STATE_DIR` or the media root with `LARTHECA_NATIVE_MEDIA_DIR`. The launcher deliberately does **not** copy or rewrite the existing Docker database: library and media-file paths are absolute and a container path such as `/media/Movies` differs from the native path. Register the native media directory in the native instance; an explicit offline path migration and consistent backup are required to move an existing catalogue. A fresh native instance has a different iroh identity and requires pairing again. Do not share a live database or identity between two instances.
 
-No hardware configuration is required. Native macOS tries actual H.264/HEVC VideoToolbox encoding and falls back to software if unavailable; Docker on macOS still runs Linux and does not access VideoToolbox. HDR tone mapping on Apple remains CPU-based and adaptive HLS on VideoToolbox remains software-only for now. This launcher requires local macOS validation.
+No hardware configuration is required. Native macOS tries actual H.264/HEVC VideoToolbox encoding and falls back to software if unavailable; Docker on macOS still runs Linux and does not access VideoToolbox. HDR tone mapping on Apple remains CPU-based. Native Apple HLS attempts VideoToolbox for both single and adaptive output; SDR H.264/HEVC can also try VideoToolbox decoding. Before publication, failure retries software decoding with hardware encoding and then pure software. Scaling still runs on CPU; no zero-copy claim is made. This launcher requires local macOS validation.
 
 ## Configuration
 
@@ -109,7 +109,7 @@ No hardware configuration is required. Native macOS tries actual H.264/HEVC Vide
 | `LARTHECA_TRANSCODING` | `true` | engine |
 | `LARTHECA_HARDWARE_ACCEL` | `auto` | engine; detects real H.264/HEVC encoders for the current OS, optional override |
 | `LARTHECA_TRANSCODE_DIR` | `/transcode` | engine; absolute temporary HLS storage path |
-| `LARTHECA_HARDWARE_ADAPTIVE` | `false` | engine; experimental two-rendition hardware encoding |
+| `LARTHECA_HARDWARE_ADAPTIVE` | `true` on macOS, `false` elsewhere | engine; two-rendition hardware encoding, optional override |
 | `LARTHECA_DYNAMIC_HDR_TONE_MAPPING` | `false` | engine; experimental Vulkan/libplacebo on compatible HDR base layers |
 | `LARTHECA_GPU_TONE_MAPPING` | `false` | engine; experimental GPU HDR conversion, falls back before publication |
 | `LARTHECA_SHUTDOWN_GRACE` | `10s` | api |
@@ -140,6 +140,7 @@ Run `make fmt`, `make check` and `make proto` as appropriate before merging. For
 LARTHECA_TEST_GPU_BACKEND=vaapi LARTHECA_TEST_HDR_SAMPLE=/media/hdr-test.mkv make video-hardware-test
 LARTHECA_TEST_GPU_BACKEND=qsv LARTHECA_TEST_HDR_SAMPLE=/media/hdr-test.mkv make video-hardware-test
 LARTHECA_TEST_GPU_BACKEND=nvenc LARTHECA_TEST_HDR_SAMPLE=/media/hdr-test.mkv make video-hardware-test
+LARTHECA_TEST_GPU_BACKEND=videotoolbox LARTHECA_TEST_HDR_SAMPLE=/absolute/path/hdr-test.mkv make video-hardware-test
 LARTHECA_TEST_HDR_SAMPLE=/media/dynamic-hdr-test.mkv make video-dynamic-hdr-test
 ```
 

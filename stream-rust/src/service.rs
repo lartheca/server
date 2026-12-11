@@ -175,7 +175,7 @@ impl EngineService for Engine {
                     }
                 }
                 let policy = crate::hardware::policy();
-                let hardware_adaptive = std::env::var("LARTHECA_HARDWARE_ADAPTIVE").as_deref() == Ok("true");
+                let hardware_adaptive = crate::hardware::adaptive_enabled(std::env::var("LARTHECA_HARDWARE_ADAPTIVE").ok().as_deref(), cfg!(target_os = "macos"));
                 let mut encoder = if copy_video || (adaptive && !hardware_adaptive) || policy == "software" {
                     crate::hardware::Encoder::Software
                 } else {
@@ -184,9 +184,6 @@ impl EngineService for Engine {
                     let available = cache.get_or_init(|| crate::hardware::detect(hevc)).await;
                     crate::hardware::select(available, &policy)
                 };
-                if adaptive && encoder == crate::hardware::Encoder::VideoToolbox {
-                    encoder = crate::hardware::Encoder::Software;
-                }
                 // The optional dynamic metadata filter uses Vulkan and a
                 // software encoder. Avoid mixing incompatible GPU contexts.
                 let dynamic_tone_map = tone_map && hdr_details.dynamic_candidate()
@@ -199,6 +196,9 @@ impl EngineService for Engine {
                 let gpu_tone_map = tone_map
                     && std::env::var("LARTHECA_GPU_TONE_MAPPING").as_deref() == Ok("true")
                     && encoder.supports_tone_map(hdr_details);
+                let apple_decode = encoder == crate::hardware::Encoder::VideoToolbox
+                    && !tone_map && !burn && !copy_video
+                    && first.is_some_and(|s| matches!(s.codec.as_str(), "h264" | "hevc"));
                 let options = crate::transcode::HlsOptions {
                     height: req.max_height,
                     bitrate: req.max_bitrate_bps,
@@ -209,12 +209,13 @@ impl EngineService for Engine {
                     tone_map,
                     gpu_tone_map,
                     dynamic_tone_map,
+                    apple_decode,
                     audio_stream_index,
                     subtitle_stream_index,
                     bitmap_subtitle_index,
                     start_position_ms: req.start_position_ms,
                 };
-                tracing::info!(codec = encoder.codec(hevc), ?encoder, adaptive, tone_map, gpu_tone_map, dynamic_tone_map, "HLS encoder selected");
+                tracing::info!(codec = encoder.codec(hevc), ?encoder, adaptive, tone_map, gpu_tone_map, dynamic_tone_map, apple_decode, "HLS encoder selected");
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
                 self.sessions.open_hls(req.streaming_token, path, job).await
