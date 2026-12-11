@@ -68,24 +68,47 @@ func TestPersonalizedHomeVisibilityAndProgress(t *testing.T) {
 		if err := s.PutVideoProgress(ctx, session, unlock, finished, VideoProgress{Position: 60000, Completed: true}, now); err != nil {
 			t.Fatal(err)
 		}
+		if err := s.PutMediaFlags(ctx, session, unlock, started, MediaFlags{Favorite: true, Watchlist: true}, now); err != nil {
+			t.Fatal(err)
+		}
+		if flags, err := s.GetMediaFlags(ctx, session, other, started, now); err != nil || flags != (MediaFlags{}) {
+			t.Fatalf("flags leaked between profiles: %+v, %v", flags, err)
+		}
 		home, err := s.GetPersonalizedHome(ctx, session, unlock, 12, now)
 		if err != nil || len(home.Resume) != 1 || home.Resume[0].ID != started || home.Resume[0].Position != 12000 {
 			t.Fatalf("resume %+v, %v", home.Resume, err)
+		}
+		if len(home.Favorites) != 1 || home.Favorites[0].ID != started || len(home.Watchlist) != 1 || home.Watchlist[0].ID != started {
+			t.Fatalf("personal shelves: %+v", home)
 		}
 		if len(home.Recent) != 2 || home.Recent[0].ID != finished || home.Recent[1].ID != started {
 			t.Fatalf("recent %+v", home.Recent)
 		}
 		home, err = s.GetPersonalizedHome(ctx, session, other, 12, now)
-		if err != nil || len(home.Resume) != 0 || len(home.Recent) != 2 || home.Recent[0].Position != 0 {
+		if err != nil || len(home.Resume) != 0 || len(home.Favorites) != 0 || len(home.Watchlist) != 0 || len(home.Recent) != 2 || home.Recent[0].Position != 0 {
 			t.Fatalf("profile isolation %+v, %v", home, err)
 		}
 		home, err = s.GetPersonalizedHome(ctx, session, unlock, 1, now)
 		if err != nil || len(home.Recent) != 1 || home.Recent[0].ID != finished {
 			t.Fatalf("shelf limit %+v, %v", home, err)
 		}
+		if err := s.PutVideoProgress(ctx, session, unlock, started, VideoProgress{}, now); err != nil {
+			t.Fatal(err)
+		}
+		home, err = s.GetPersonalizedHome(ctx, session, unlock, 12, now)
+		if err != nil || len(home.Resume) != 0 || len(home.Favorites) != 1 {
+			t.Fatalf("cleared resume must preserve favorite: %+v, %v", home, err)
+		}
+		if err := s.PutMediaFlags(ctx, session, unlock, started, MediaFlags{Favorite: true}, now); err != nil {
+			t.Fatal(err)
+		}
+		home, err = s.GetPersonalizedHome(ctx, session, unlock, 12, now)
+		if err != nil || len(home.Watchlist) != 0 || len(home.Favorites) != 1 {
+			t.Fatalf("watchlist removal: %+v, %v", home, err)
+		}
 		exec("UPDATE library_grants SET can_play=? WHERE user_id=? AND library_id=?", false, account.ID, lib)
 		home, err = s.GetPersonalizedHome(ctx, session, unlock, 12, now)
-		if err != nil || len(home.Resume) != 0 || len(home.Recent) != 0 {
+		if err != nil || len(home.Resume) != 0 || len(home.Recent) != 0 || len(home.Favorites) != 0 || len(home.Watchlist) != 0 {
 			t.Fatalf("revoked grant %+v, %v", home, err)
 		}
 		if _, err := s.GetPersonalizedHome(ctx, session, unlock, 12, now.Add(16*time.Minute)); err == nil {
