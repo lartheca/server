@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- HLS regression tests exercise the real software FFmpeg command for H.264 MPEG-TS and HEVC fragmented MP4, including playlist and codec checks. Transcoding ignores attached cover art and explicitly signals BT.709 limited-range SDR after tone mapping.
+
 - HEVC HLS can use VAAPI, QSV, NVENC or VideoToolbox after an independent HEVC encode probe. Unsupported accelerators fall back to libx265; HDR tone mapping remains software-only. Real-device and runtime failure recovery validation are pending.
 
 - Automatic playback now selects SDR H.264 HLS with tone mapping for HDR sources when native Direct Play is incompatible and the client supports HLS, H.264 and AAC. HDR video is never copied through Direct Stream.

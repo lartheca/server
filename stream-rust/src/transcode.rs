@@ -19,16 +19,22 @@ impl Drop for HlsJob {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct HlsOptions {
+    pub height: i32,
+    pub bitrate: i64,
+    pub copy_video: bool,
+    pub encoder: crate::hardware::Encoder,
+    pub hevc: bool,
+    pub tone_map: bool,
+}
+
 pub async fn start(
     slots: Arc<Semaphore>,
     input: &Path,
-    height: i32,
-    bitrate: i64,
-    copy_video: bool,
-    encoder: crate::hardware::Encoder,
-    hevc: bool,
-    tone_map: bool,
+    options: HlsOptions,
 ) -> anyhow::Result<Arc<HlsJob>> {
+    let HlsOptions { height, bitrate, copy_video, .. } = options;
     let permit = slots.try_acquire_owned()?;
     if !copy_video {
     match height {
@@ -51,45 +57,7 @@ pub async fn start(
         use std::os::unix::fs::PermissionsExt;
         tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).await?;
     }
-    let mut command = Command::new("ffmpeg");
-    command
-        .kill_on_drop(true)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
-    if !copy_video { encoder.init(&mut command); }
-    command.arg("-i").arg(input)
-        .args(["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1"])
-        ;
-    if copy_video {
-        command.args(["-c:v", "copy"]);
-    } else {
-        command.args(["-c:v", encoder.codec(hevc)]);
-        if hevc {
-            command.args(["-tag:v", "hvc1"]);
-            if encoder == crate::hardware::Encoder::Software {
-                command.args(["-x265-params", "pools=2:frame-threads=2"]);
-            }
-        }
-        if encoder == crate::hardware::Encoder::Software { command.args(["-preset", "veryfast"]); }
-        command
-        .arg("-vf").arg(video_filter(encoder, height, tone_map))
-        .arg("-b:v").arg(bitrate.to_string())
-        .arg("-maxrate").arg(bitrate.to_string())
-        .arg("-bufsize").arg((bitrate * 2).to_string())
-        .args(["-threads", "2", "-force_key_frames", "expr:gte(t,n_forced*4)"]);
-    }
-    command
-        .args(["-c:a", "aac", "-b:a", "128k", "-ac", "2"])
-        .args(["-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
-            "-hls_playlist_type", "event", "-hls_flags", "temp_file+independent_segments"])
-        .arg("-hls_segment_filename").arg(dir.join(if hevc { "seg-%06d.m4s" } else { "seg-%06d.ts" }))
-        ;
-    if hevc {
-        command.args(["-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4"]);
-    }
-    command.arg(dir.join("index.m3u8"));
+    let mut command = hls_command(input, &dir, options);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(err) => {
@@ -142,6 +110,57 @@ pub async fn start(
     Ok(Arc::new(HlsJob { dir, stop }))
 }
 
+fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
+    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map } = options;
+    let mut command = Command::new("ffmpeg");
+    command
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
+    if !copy_video { encoder.init(&mut command); }
+    command.arg("-i").arg(input)
+        .args(["-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1"])
+        ;
+    if copy_video {
+        command.args(["-c:v", "copy"]);
+    } else {
+        command.args(["-c:v", encoder.codec(hevc)]);
+        if hevc {
+            command.args(["-tag:v", "hvc1"]);
+            if encoder == crate::hardware::Encoder::Software {
+                command.args(["-x265-params", "pools=2:frame-threads=2"]);
+            }
+        }
+        if encoder == crate::hardware::Encoder::Software { command.args(["-preset", "veryfast"]); }
+        command
+        .arg("-vf").arg(video_filter(encoder, height, tone_map))
+        .arg("-b:v").arg(bitrate.to_string())
+        .arg("-maxrate").arg(bitrate.to_string())
+        .arg("-bufsize").arg((bitrate * 2).to_string())
+        .args(["-threads", "2", "-force_key_frames", "expr:gte(t,n_forced*4)"]);
+    }
+    if tone_map && !copy_video {
+        // Explicit SDR signalling in the encoded bitstream and container.
+        command.args([
+            "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-colorspace", "bt709", "-color_range", "tv",
+        ]);
+    }
+    command
+        .args(["-c:a", "aac", "-b:a", "128k", "-ac", "2"])
+        .args(["-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
+            "-hls_playlist_type", "event", "-hls_flags", "temp_file+independent_segments"])
+        .arg("-hls_segment_filename").arg(dir.join(if hevc { "seg-%06d.m4s" } else { "seg-%06d.ts" }))
+        ;
+    if hevc {
+        command.args(["-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4"]);
+    }
+    command.arg(dir.join("index.m3u8"));
+    command
+}
+
 // The cache budget is an operator setting, not a client request.
 fn cache_limit() -> anyhow::Result<u64> {
     let gib = match std::env::var("LARTHECA_TRANSCODE_CACHE_GIB") {
@@ -174,8 +193,68 @@ pub fn valid_segment(name: &str) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn command_uses_playable_video_and_codec_specific_options() {
+        for encoder in [crate::hardware::Encoder::Software, crate::hardware::Encoder::Nvenc] {
+            let options = HlsOptions {
+                height: 360, bitrate: 800_000, copy_video: false,
+                encoder, hevc: true, tone_map: false,
+            };
+            let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
+            let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
+            assert!(args.iter().any(|arg| arg == "0:V:0"));
+            assert!(args.iter().any(|arg| arg == "hvc1"));
+            assert!(args.iter().any(|arg| arg == "fmp4"));
+            assert_eq!(args.iter().any(|arg| arg == "-x265-params"), encoder == crate::hardware::Encoder::Software);
+        }
+    }
+
+    #[tokio::test]
+    async fn software_hls_outputs_playable_segments() {
+        if !matches!(std::process::Command::new("ffmpeg").arg("-version").output(),
+            Ok(output) if output.status.success()) {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let input = temp.path().join("input.mkv");
+        let status = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=1",
+                "-c:v", "libx264", "-threads", "2"])
+            .arg(&input).status().await.unwrap();
+        assert!(status.success());
+        for hevc in [false, true] {
+            let dir = temp.path().join(if hevc { "hevc" } else { "h264" });
+            tokio::fs::create_dir(&dir).await.unwrap();
+            let options = HlsOptions {
+                height: 360, bitrate: 800_000, copy_video: false,
+                encoder: crate::hardware::Encoder::Software, hevc, tone_map: false,
+            };
+            let status = tokio::time::timeout(Duration::from_secs(30),
+                hls_command(&input, &dir, options).status()).await.unwrap().unwrap();
+            assert!(status.success());
+            let playlist = tokio::fs::read_to_string(dir.join("index.m3u8")).await.unwrap();
+            assert!(playlist.contains("#EXT-X-ENDLIST"));
+            let segment = if hevc { "seg-000000.m4s" } else { "seg-000000.ts" };
+            assert!(playlist.contains(segment));
+            assert!(dir.join(segment).is_file());
+            if hevc {
+                assert!(playlist.contains("#EXT-X-MAP:URI=\"init.mp4\""));
+                assert!(dir.join("init.mp4").is_file());
+            }
+            let probe = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=codec_name", "-of", "csv=p=0"])
+                .arg(dir.join("index.m3u8")).output().await.unwrap();
+            assert!(probe.status.success());
+            let expected = if hevc { "hevc" } else { "h264" };
+            assert!(String::from_utf8_lossy(&probe.stdout).lines().any(|line| line == expected));
+        }
+    }
+
+    #[test]
     fn only_generated_segment_names_are_allowed() {
         assert!(valid_segment("seg-000001.ts"));
+        assert!(valid_segment("seg-000001.m4s"));
+        assert!(!valid_segment("seg-000001.m4s.tmp"));
+        assert!(!valid_segment("seg-00000x.m4s"));
         for name in ["../secret.ts", "seg-00001.ts", "index.m3u8", "seg-000001.ts.tmp"] {
             assert!(!valid_segment(name));
         }

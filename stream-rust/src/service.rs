@@ -136,8 +136,15 @@ impl EngineService for Engine {
                     let available = cache.get_or_init(|| crate::hardware::detect(hevc)).await;
                     crate::hardware::select(available, &policy)
                 };
-                let job = crate::transcode::start(self.transcode_slots.clone(), &path,
-                    req.max_height, req.max_bitrate_bps, copy_video, encoder, hevc, tone_map).await
+                let options = crate::transcode::HlsOptions {
+                    height: req.max_height,
+                    bitrate: req.max_bitrate_bps,
+                    copy_video,
+                    encoder,
+                    hevc,
+                    tone_map,
+                };
+                let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
                 self.sessions.open_hls(req.streaming_token, path, job).await
             }
