@@ -30,7 +30,7 @@ type arrConfig struct {
 	automatic      bool
 	maxResolution  int
 	languagePolicy downloadLanguagePolicy
-	audioLanguage int
+	audioLanguage  int
 }
 
 var errArrConfig = errors.New("integration not configured")
