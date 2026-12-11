@@ -100,6 +100,29 @@ func normalizedArrPath(p string) string {
 	return path.Clean(strings.ReplaceAll(p, "\\", "/"))
 }
 
+// Never send new acquisitions to a root outside the configured media
+// libraries, even if it is the only provider root or a legacy saved root.
+func matchingAcquisitionRoot(roots map[string]string, libraryPaths []string, savedRoot string) string {
+	matches := map[string]string{}
+	for _, candidate := range libraryPaths {
+		normalized := normalizedArrPath(candidate)
+		if value, ok := roots[normalized]; ok {
+			matches[normalized] = value
+		}
+	}
+	if savedRoot != "" {
+		if value, ok := matches[normalizedArrPath(savedRoot)]; ok {
+			return value
+		}
+	}
+	if len(matches) == 1 {
+		for _, value := range matches {
+			return value
+		}
+	}
+	return ""
+}
+
 func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPaths []string) (arrConfig, error) {
 	var folders []struct {
 		Path string `json:"path"`
@@ -117,29 +140,7 @@ func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPath
 			roots[normalizedArrPath(folder.Path)] = folder.Path
 		}
 	}
-	root := ""
-	if cfg.root != "" {
-		root = roots[normalizedArrPath(cfg.root)]
-	}
-	if root == "" {
-		matches := map[string]string{}
-		for _, candidate := range libraryPaths {
-			normalized := normalizedArrPath(candidate)
-			if value, ok := roots[normalized]; ok {
-				matches[normalized] = value
-			}
-		}
-		if len(matches) == 1 {
-			for _, value := range matches {
-				root = value
-			}
-		}
-	}
-	if root == "" && len(roots) == 1 {
-		for _, value := range roots {
-			root = value
-		}
-	}
+	root := matchingAcquisitionRoot(roots, libraryPaths, cfg.root)
 	quality := bestAcquisitionProfile(profiles, cfg.maxResolution)
 	if root == "" || quality <= 0 {
 		return cfg, errArrConfig
