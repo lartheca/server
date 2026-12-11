@@ -146,3 +146,30 @@ func TestAcquisitionRootMustMatchLibrary(t *testing.T) {
 		t.Fatalf("matching path rejected: %q", got)
 	}
 }
+
+func TestAcquisitionRemoteMediaMapping(t *testing.T) {
+	local := "/Users/test/Open Source/Lartheca/dev/media"
+	for _, tc := range []struct {
+		remote string
+		want   string
+	}{
+		{"/media/movies/", local + "/movies"},
+		{"/media/movies/Film/file.mkv", local + "/movies/Film/file.mkv"},
+		{"/media", local},
+		{"/media-other/movies", ""},
+		{"/media/../other", ""},
+		{"/media/movies/../series", ""},
+		{"media/movies", ""},
+	} {
+		if got := acquisitionLocalPath(tc.remote, "/media", local); got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.remote, got, tc.want)
+		}
+	}
+	if got := acquisitionLocalPath("/media/movies", "", local); got != "/media/movies" {
+		t.Fatal("unconfigured mapping changed native path")
+	}
+	roots := map[string]string{acquisitionLocalPath("/media/movies", "/media", local): "/media/movies"}
+	if got := matchingAcquisitionRoot(roots, []string{local + "/movies"}, ""); got != "/media/movies" {
+		t.Fatalf("mapped root rejected: %q", got)
+	}
+}
