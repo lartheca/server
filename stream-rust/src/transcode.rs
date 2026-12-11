@@ -234,7 +234,9 @@ fn cache_limit() -> anyhow::Result<u64> {
 fn video_filter(encoder: crate::hardware::Encoder, height: i32, tone_map: bool) -> String {
     let scale = format!("scale=-2:min(ih\\,{height})");
     if tone_map {
-        format!("zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,tonemap=tonemap=hable:desat=2,zscale=transfer=bt709:matrix=bt709:range=limited,{scale},format=yuv420p")
+        // Tone mapping stays on the CPU; the encoder chooses the final
+        // pixel format and uploads SDR frames when required.
+        encoder.filter(&format!("zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,tonemap=tonemap=hable:desat=2,zscale=transfer=bt709:matrix=bt709:range=limited,{scale}"))
     } else {
         encoder.filter(&scale)
     }
@@ -272,6 +274,61 @@ mod tests {
         assert!(!dir.join("seg-000000.m4s.tmp").exists());
         tokio::fs::write(dir.join("index.m3u8"), b"#EXTM3U").await.unwrap();
         assert!(playlist_ready(dir).await);
+    }
+
+    #[test]
+    fn hdr_filter_matches_encoder_memory_requirements() {
+        use crate::hardware::Encoder;
+        for encoder in [Encoder::Software, Encoder::Vaapi, Encoder::Qsv, Encoder::Nvenc, Encoder::VideoToolbox] {
+            let filter = video_filter(encoder, 720, true);
+            assert!(filter.contains("tonemap=tonemap=hable"));
+            assert!(filter.contains("transfer=bt709:matrix=bt709:range=limited"));
+            let suffix = match encoder {
+                Encoder::Software => "format=yuv420p",
+                Encoder::Vaapi | Encoder::Qsv => "format=nv12,hwupload",
+                Encoder::Nvenc | Encoder::VideoToolbox => "format=nv12",
+            };
+            assert!(filter.ends_with(suffix));
+        }
+    }
+
+    #[tokio::test]
+    async fn pq_and_hlg_sources_produce_bt709_hls() {
+        if !matches!(std::process::Command::new("ffmpeg").arg("-version").output(),
+            Ok(output) if output.status.success()) {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        for transfer in ["smpte2084", "arib-std-b67"] {
+            let input = temp.path().join(format!("{transfer}.mkv"));
+            let dir = temp.path().join(transfer);
+            tokio::fs::create_dir(&dir).await.unwrap();
+            let filter = format!("format=yuv420p10le,setparams=range=limited:color_primaries=bt2020:color_trc={transfer}:colorspace=bt2020nc");
+            let status = Command::new("ffmpeg")
+                .kill_on_drop(true)
+                .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=1", "-vf"])
+                .arg(filter)
+                .args(["-c:v", "libx265", "-threads", "2", "-x265-params", "pools=1:frame-threads=1"])
+                .stderr(Stdio::null())
+                .arg(&input).status().await.unwrap();
+            assert!(status.success());
+            let options = HlsOptions {
+                height: 360, bitrate: 800_000, copy_video: false,
+                encoder: crate::hardware::Encoder::Software, hevc: false,
+                tone_map: true, audio_stream_index: None,
+            };
+            let status = tokio::time::timeout(Duration::from_secs(30),
+                hls_command(&input, &dir, options).status()).await.unwrap().unwrap();
+            assert!(status.success(), "HDR conversion failed for {transfer}");
+            let output = Command::new("ffprobe").args(["-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=color_space,color_transfer,color_primaries,color_range", "-of", "default=nw=1"])
+                .arg(dir.join("index.m3u8")).output().await.unwrap();
+            assert!(output.status.success());
+            let metadata = String::from_utf8_lossy(&output.stdout);
+            for expected in ["color_space=bt709", "color_transfer=bt709", "color_primaries=bt709", "color_range=tv"] {
+                assert!(metadata.lines().any(|line| line == expected), "{transfer}: {metadata}");
+            }
+        }
     }
 
     #[test]

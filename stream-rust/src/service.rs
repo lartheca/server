@@ -129,7 +129,7 @@ impl EngineService for Engine {
                     }
                 }
                 let policy = std::env::var("LARTHECA_HARDWARE_ACCEL").unwrap_or_else(|_| "auto".into());
-                let encoder = if copy_video || tone_map || policy == "software" {
+                let encoder = if copy_video || policy == "software" {
                     crate::hardware::Encoder::Software
                 } else {
                     // H.264 support does not imply HEVC support on the same GPU.
