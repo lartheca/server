@@ -23,6 +23,7 @@ type acquisitionQueueRow struct {
 	Left               *float64 `json:"sizeleft"`
 	ETA                string   `json:"estimatedCompletionTime"`
 	TimeLeft           string   `json:"timeleft"`
+
 	StatusMessages []struct {
 		Messages []string `json:"messages"`
 	} `json:"statusMessages"`
