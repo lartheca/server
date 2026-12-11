@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Bound each unpublished HLS startup attempt to 60 seconds and apply the existing staged fallback on timeout, not only on nonzero process exit. Never change encoder after publication. Clean up the private job directory when initial permissions cannot be set.
+
 - Native Apple SDR playback automatically attempts VideoToolbox surface scaling (`scale_vt`) when available, with staged fallback. Experimental Apple HDR tone mapping uses `scale_vt` color conversion on compatible HEVC sources, followed by download and 8-bit SDR formatting; CPU tone mapping remains the default. Added command and fallback tests and extended the real-device matrix. Apple hardware and color accuracy are not yet validated.
 
 - Add an explicit native Apple SDR hardware acceptance matrix (hardware decoder surfaces, H.264/HEVC single/adaptive outputs, alignment and decoding) and a disposable SQLite importer regression test with a stub Docker inspection command. Neither test runs against operator data.

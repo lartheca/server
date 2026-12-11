@@ -166,3 +166,5 @@ LARTHECA_TEST_HDR_SAMPLE=/media/dynamic-hdr-test.mkv make video-dynamic-hdr-test
 ```
 
 The ignored tests exercise the production FFmpeg command builder directly, without fallback: two codecs, single/adaptive outputs, decodable output, aligned rendition durations and BT.709 signaling. The dynamic HDR test requires Vulkan/libplacebo plus a detected compatible sample. These checks do not prove perceptual accuracy, per-frame dynamic metadata fidelity, client-side switching or long-session stability; evaluate those separately with representative media and actual clients.
+
+HLS startup attempts have a 60-second pre-publication deadline. A stalled hardware path is terminated and retried with the next fallback; a stalled software attempt ends the job. The existing overall job deadline and cache budget remain in force. Slow devices that cannot produce an initial playlist in 60 seconds will fail rather than occupy the only transcoding slot indefinitely.

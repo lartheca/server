@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+
 use tokio::process::Command;
 use tokio::sync::{Semaphore, watch};
 
@@ -91,7 +93,10 @@ pub async fn start(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).await?;
+        if let Err(err) = tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).await {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            return Err(err.into());
+        }
     }
     if let Some(index) = options.subtitle_stream_index {
         if let Err(err) = extract_subtitle(input, &dir, index, options.start_position_ms).await {
@@ -122,6 +127,7 @@ pub async fn start(
         let deadline = tokio::time::sleep(Duration::from_secs(4 * 3600));
         tokio::pin!(deadline);
         let mut tick = tokio::time::interval(Duration::from_secs(2));
+        let mut attempt_started = tokio::time::Instant::now();
         loop {
             tokio::select! {
                 _ = stopped.changed() => break,
@@ -160,7 +166,10 @@ pub async fn start(
                                 break;
                             }
                             match hls_command(&input, &work_dir, active_options).spawn() {
-                                Ok(retry) => child = retry,
+                                Ok(retry) => {
+                                    child = retry;
+                                    attempt_started = tokio::time::Instant::now();
+                                }
                                 Err(_) => break,
                             }
                         }
@@ -179,6 +188,31 @@ pub async fn start(
                     }
                     if !published.load(Ordering::Acquire) && publish_playlist_if_ready(&work_dir, active_options).await {
                         published.store(true, Ordering::Release);
+                    }
+                    if startup_expired(attempt_started.elapsed(), published.load(Ordering::Acquire)) {
+                        tracing::warn!(encoder = ?active_options.encoder, "HLS startup timed out before publication");
+                        // Stop the previous process before removing its output.
+                        // A failed kill must never leave competing writers.
+                        if child.kill().await.is_err() && child.try_wait().ok().flatten().is_none() {
+                            break;
+                        }
+                        if child.wait().await.is_err() {
+                            break;
+                        }
+                        if !can_retry_in_software(active_options, false) || *stopped.borrow() {
+                            break;
+                        }
+                        active_options = fallback_options(active_options);
+                        if clear_output(&work_dir).await.is_err() {
+                            break;
+                        }
+                        match hls_command(&input, &work_dir, active_options).spawn() {
+                            Ok(retry) => {
+                                child = retry;
+                                attempt_started = tokio::time::Instant::now();
+                            }
+                            Err(_) => break,
+                        }
                     }
                 }
             }
@@ -215,6 +249,10 @@ async fn within_cache_budget(dir: &Path, limit: u64) -> bool {
             Err(_) => return false,
         }
     }
+}
+
+fn startup_expired(elapsed: Duration, published: bool) -> bool {
+    !published && elapsed >= STARTUP_TIMEOUT
 }
 
 fn can_retry_in_software(options: HlsOptions, published: bool) -> bool {
@@ -1036,6 +1074,13 @@ mod tests {
         assert!(validate_transcode_dir(PathBuf::from("cache")).is_err());
         assert_eq!(validate_transcode_dir(PathBuf::from("/tmp/lartheca/cache")).unwrap(),
             PathBuf::from("/tmp/lartheca/cache"));
+    }
+
+    #[test]
+    fn startup_timeout_only_applies_before_publication() {
+        assert!(!startup_expired(Duration::from_secs(59), false));
+        assert!(startup_expired(Duration::from_secs(60), false));
+        assert!(!startup_expired(Duration::from_secs(600), true));
     }
 
     #[test]
