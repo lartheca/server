@@ -34,6 +34,7 @@ type arrConfig struct {
 var errArrConfig = errors.New("integration not configured")
 var errArrResponse = errors.New("integration response unavailable")
 var arrSlots = make(chan struct{}, 1)
+var arrTrackingSlots = make(chan struct{}, 2)
 
 func configuredArr(service string) (arrConfig, error) {
 	var cfg arrConfig
@@ -283,9 +284,13 @@ func (s *Server) requestAcquisition(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	slots := arrSlots
+	if r.Method == http.MethodGet {
+		slots = arrTrackingSlots
+	}
 	select {
-	case arrSlots <- struct{}{}:
-		defer func() { <-arrSlots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	default:
 		writeProblem(w, 429, "Acquisition busy", "")
 		return
@@ -330,11 +335,16 @@ func (s *Server) requestAcquisition(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, v := range existing {
 		if matches(v) && v.ID > 0 {
-			status := "already_managed"
-			if r.Method == http.MethodGet && (v.HasFile || v.Statistics.EpisodeFileCount > 0) {
-				status = "file_present"
+			if r.Method == http.MethodGet {
+				result := cfg.acquisitionTracking(ctx, v)
+				if !s.acquisitionAllowed(ctx, session, unlock, kind) {
+					writeProblem(w, 403, "Acquisition authorization changed", "")
+					return
+				}
+				writeJSON(w, 200, result)
+			} else {
+				writeJSON(w, 200, map[string]string{"status": "already_managed", "service": cfg.service})
 			}
-			writeJSON(w, 200, map[string]string{"status": status, "service": cfg.service})
 			return
 		}
 	}
