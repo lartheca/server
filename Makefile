@@ -1,4 +1,4 @@
-.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test video-apple-test video-apple-selftest video-apple-hdr-selftest test-native-import
+.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test video-apple-test video-apple-selftest video-apple-hdr-selftest video-apple-hdr-load test-native-import
 
 all: check
 
@@ -81,3 +81,7 @@ video-apple-selftest:
 ## Generate 4K Main10 PQ/HLG samples and test native Apple HDR-to-SDR paths.
 video-apple-hdr-selftest:
 	bash scripts/test-apple-hdr.sh
+
+## Measure concurrent native HDR sessions; default 1, 2 and 4, explicit max 8.
+video-apple-hdr-load:
+	bash scripts/test-apple-hdr-load.sh
