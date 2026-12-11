@@ -26,6 +26,8 @@ pub async fn start(
     bitrate: i64,
     copy_video: bool,
     encoder: crate::hardware::Encoder,
+    hevc: bool,
+    tone_map: bool,
 ) -> anyhow::Result<Arc<HlsJob>> {
     let permit = slots.try_acquire_owned()?;
     if !copy_video {
@@ -63,10 +65,11 @@ pub async fn start(
     if copy_video {
         command.args(["-c:v", "copy"]);
     } else {
-        command.args(["-c:v", encoder.codec()]);
+        command.args(["-c:v", if hevc { "libx265" } else { encoder.codec() }]);
+        if hevc { command.args(["-tag:v", "hvc1", "-x265-params", "pools=2:frame-threads=2"]); }
         if encoder == crate::hardware::Encoder::Software { command.args(["-preset", "veryfast"]); }
         command
-        .arg("-vf").arg(encoder.filter(&format!("scale=-2:min(ih\\,{height})")))
+        .arg("-vf").arg(video_filter(encoder, height, tone_map))
         .arg("-b:v").arg(bitrate.to_string())
         .arg("-maxrate").arg(bitrate.to_string())
         .arg("-bufsize").arg((bitrate * 2).to_string())
@@ -76,8 +79,12 @@ pub async fn start(
         .args(["-c:a", "aac", "-b:a", "128k", "-ac", "2"])
         .args(["-f", "hls", "-hls_time", "4", "-hls_list_size", "0",
             "-hls_playlist_type", "event", "-hls_flags", "temp_file+independent_segments"])
-        .arg("-hls_segment_filename").arg(dir.join("seg-%06d.ts"))
-        .arg(dir.join("index.m3u8"));
+        .arg("-hls_segment_filename").arg(dir.join(if hevc { "seg-%06d.m4s" } else { "seg-%06d.ts" }))
+        ;
+    if hevc {
+        command.args(["-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4"]);
+    }
+    command.arg(dir.join("index.m3u8"));
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(err) => {
@@ -143,8 +150,18 @@ fn cache_limit() -> anyhow::Result<u64> {
     Ok(gib << 30)
 }
 
+fn video_filter(encoder: crate::hardware::Encoder, height: i32, tone_map: bool) -> String {
+    let scale = format!("scale=-2:min(ih\\,{height})");
+    if tone_map {
+        format!("zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,tonemap=tonemap=hable:desat=2,zscale=transfer=bt709:matrix=bt709:range=limited,{scale},format=yuv420p")
+    } else {
+        encoder.filter(&scale)
+    }
+}
+
 pub fn valid_segment(name: &str) -> bool {
-    name.len() == 13 && name.starts_with("seg-") && name.ends_with(".ts")
+    name.starts_with("seg-") && (name.len() == 13 && name.ends_with(".ts")
+        || name.len() == 14 && name.ends_with(".m4s"))
         && name.as_bytes()[4..10].iter().all(u8::is_ascii_digit)
 }
 
