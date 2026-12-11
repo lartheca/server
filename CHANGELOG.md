@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Runtime H.264 hardware encoder checks and operator-selectable GPU encoding for HLS; software selected when the requested accelerator is unavailable. Actual GPU deployments and runtime failure recovery require validation.
+
 - Direct playback API and FFprobe for authorized local videos. Device-bound streaming grants are checked by Go before each Rust gateway media request; stopping playback invalidates the grant. HLS and active-stream revocation remain pending.
 
 - Live local operator scan and activation commands over a separate permission-0600 Unix socket; shares the API library operation lock and is not exposed through iroh or TCP.
