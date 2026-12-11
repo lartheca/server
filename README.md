@@ -87,9 +87,21 @@ By default, the launcher uses:
 - `../dev/native/transcode` for temporary HLS data.
 - A private temporary Unix-socket directory, removed at shutdown.
 
-Override the native state root with `LARTHECA_NATIVE_STATE_DIR` or the media root with `LARTHECA_NATIVE_MEDIA_DIR`. The launcher deliberately does **not** copy or rewrite the existing Docker database: library and media-file paths are absolute and a container path such as `/media/Movies` differs from the native path. Register the native media directory in the native instance; an explicit offline path migration and consistent backup are required to move an existing catalogue. A fresh native instance has a different iroh identity and requires pairing again. Do not share a live database or identity between two instances.
+Override the native state root with `LARTHECA_NATIVE_STATE_DIR` or the media root with `LARTHECA_NATIVE_MEDIA_DIR`. The launcher deliberately does **not** automatically copy or rewrite the existing Docker database. A fresh native instance has a different iroh identity and requires pairing again. To preserve an existing default SQLite installation, stop Docker and run the explicit offline importer below before first starting native mode. Do not share a live database or identity between two instances.
 
 No hardware configuration is required. Native macOS tries actual H.264/HEVC VideoToolbox encoding and falls back to software if unavailable; Docker on macOS still runs Linux and does not access VideoToolbox. HDR tone mapping on Apple remains CPU-based. Native Apple HLS attempts VideoToolbox for both single and adaptive output; SDR H.264/HEVC can also try VideoToolbox decoding. Before publication, failure retries software decoding with hardware encoding and then pure software. Scaling still runs on CPU; no zero-copy claim is made. This launcher requires local macOS validation.
+
+### Import an existing Docker development installation
+
+For the default Compose layout using SQLite at `../dev/config/lartheca.db` and media under `../dev/media`, run before creating a native instance:
+
+```sh
+docker compose -f compose.yaml -f ../dev/compose.local.yaml stop
+make import-docker-native
+make run-native
+```
+
+The importer uses the host's `sqlite3` backup command to copy the database including committed WAL data, checks integrity and foreign keys, remaps only `library_paths.path` and `media_files.path` from the exact `/media/` prefix, and copies both 32-byte identity/vault keys. It leaves the Docker source untouched and refuses existing native config, unknown schema versions, custom database URLs, unsupported paths or unresolved upload journals. Override the source config root with `LARTHECA_DOCKER_CONFIG_DIR` if necessary. It is an offline copy, not a synchronization mechanism: keep Docker stopped while using native mode, and back up both installations before switching back. Native and Docker data diverge after import. A native-state lock prevents concurrent launcher/importer operation; only remove a stale lock after confirming both processes have stopped. The import does not move media files or verify that each file still exists. Do not use this tool on PostgreSQL installations.
 
 ## Configuration
 

@@ -33,12 +33,19 @@ fi
 
 state="${LARTHECA_NATIVE_STATE_DIR:-$root/../dev/native}"
 media="${LARTHECA_NATIVE_MEDIA_DIR:-$root/../dev/media}"
-mkdir -p "$state/config" "$state/transcode" "$media"
+mkdir -p "$state" "$media"
 state="$(cd "$state" && pwd -P)"
 media="$(cd "$media" && pwd -P)"
 
+# Share an exclusive lock with the offline importer.
+lock="$state/.native.lock"
+if ! mkdir "$lock" 2>/dev/null; then
+    echo "Native state is already in use (or has a stale lock): $lock" >&2
+    exit 1
+fi
+run_dir=""
+
 # Short, private paths avoid macOS Unix-socket path-length limits.
-run_dir="$(mktemp -d /tmp/lartheca-native.XXXXXXXX)"
 engine_pid=""
 api_pid=""
 cleanup() {
@@ -50,11 +57,14 @@ cleanup() {
         kill -TERM "$engine_pid" 2>/dev/null || true
         wait "$engine_pid" 2>/dev/null || true
     fi
-    rm -rf -- "$run_dir"
+    if [ -n "$run_dir" ]; then rm -rf -- "$run_dir"; fi
+    rmdir "$lock"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+mkdir -p "$state/config" "$state/transcode"
+run_dir="$(mktemp -d /tmp/lartheca-native.XXXXXXXX)"
 
 # Do not inherit Docker-specific filesystem paths from a developer shell.
 export LARTHECA_CONFIG_DIR="$state/config"

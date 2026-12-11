@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Add an explicit offline Docker-to-native SQLite importer for the default development layout. It uses a read-only SQLite backup, remaps catalogue path prefixes in the copy, preserves server identity/vault keys, validates integrity, refuses existing native data or unresolved upload journals, and shares a native-state lock with the launcher. Docker source data is not rewritten.
+
 - Native Apple HLS automatically attempts VideoToolbox adaptive H.264/HEVC encoding and SDR H.264/HEVC hardware decoding. Failed startup retries CPU decoding before falling back to software encoding. Added command/fallback tests and Apple hardware acceptance backend; HDR conversion still uses CPU and real-device validation is pending.
 
 - Add a foreground native macOS development launcher (`make run-native`) that builds and supervises both existing processes, reuses the host media directory, keeps native state separate from Docker, uses private Unix sockets and stops both processes on exit. Native runs can automatically use Apple VideoToolbox without container GPU passthrough.

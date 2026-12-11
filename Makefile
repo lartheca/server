@@ -1,4 +1,4 @@
-.PHONY: all check test go-test rust-test fmt run-engine run-api run-native image proto video-hardware-test video-dynamic-hdr-test
+.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test
 
 all: check
 
@@ -34,6 +34,10 @@ run-api:
 ## run-native: build and supervise the existing two processes on macOS
 run-native:
 	bash scripts/run-native.sh
+
+## import-docker-native: offline copy of the default Docker SQLite installation
+import-docker-native:
+	bash scripts/import-docker-native.sh
 
 image:
 	docker build -t lartheca/server:dev .
