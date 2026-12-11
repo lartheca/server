@@ -1520,7 +1520,7 @@ paths:
                   root_folder: { type: string }
                   quality_profile_id: { type: integer }
                   allow_private_http: { type: boolean }
-                  enable_requests: { type: boolean, description: Explicit administrator opt-in for Radarr or Sonarr requests }
+                  enable_requests: { type: boolean, description: Read-only legacy acquisition state; edit via download policy }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1538,7 +1538,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [url, credential]
+              required: [url]
               properties:
                 url: { type: string, format: uri, maxLength: 1024 }
                 credential: { type: string, format: password, writeOnly: true, maxLength: 1024 }
@@ -1607,6 +1607,124 @@ paths:
         "409": { description: Operator environment configuration takes precedence }
         "429": { description: Connection test busy }
         "503": { description: Connection or vault unavailable }
+
+  /admin/downloads/{service}/policy:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [radarr, sonarr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getDownloadPolicy
+      summary: Read administrator acquisition preferences
+      responses:
+        "200":
+          description: Saved download rules
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, max_resolution]
+                properties:
+                  enabled: { type: boolean }
+                  max_resolution: { type: integer, enum: [0, 720, 1080, 2160] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+    put:
+      tags: [system]
+      operationId: setDownloadPolicy
+      summary: Save download rules independently of the connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, max_resolution]
+              properties:
+                enabled: { type: boolean }
+                max_resolution: { type: integer, enum: [0, 720, 1080, 2160] }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+  /admin/downloads/{service}/sizes:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [radarr, sonarr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getDownloadSizes
+      summary: Read provider-wide quality size limits in MiB per minute
+      responses:
+        "200":
+          description: Provider quality definitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    title: { type: string }
+                    minSize: { type: number, nullable: true }
+                    maxSize: { type: number, nullable: true }
+                    preferredSize: { type: number, nullable: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+    put:
+      tags: [system]
+      operationId: setDownloadSize
+      summary: Explicitly update one provider-wide quality size definition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, min, confirmed]
+              properties:
+                id: { type: integer, minimum: 1 }
+                min: { type: number, minimum: 0 }
+                max: { type: number, nullable: true }
+                preferred: { type: number, nullable: true }
+                confirmed: { type: boolean }
+      responses:
+        "204": { description: Provider accepted the change }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
 
   /admin/integrations/{service}/options:
     get:
