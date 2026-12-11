@@ -46,7 +46,13 @@ func (s *Server) scanManagedLibrary(w http.ResponseWriter, r *http.Request) {
 		libraryConfigurationError(w, err)
 		return
 	}
+	var metadata automaticTMDBReport
+	if item.Universe != "adult" && (item.MediaType == "movies" || item.MediaType == "series") {
+		metadata = s.associateScannedTMDB(ctx, session, unlock, item.ID, r.URL.Query().Get("language"))
+	}
 	writeJSON(w, 200, map[string]int{
+		"tmdb_matched": metadata.Matched, "tmdb_unmatched": metadata.Unmatched,
+		"tmdb_deferred": metadata.Deferred, "tmdb_errors": metadata.Errors,
 		"added": report.Added, "updated": report.Updated,
 		"unchanged": report.Unchanged, "missing": report.Missing,
 		"skipped": report.Skipped, "errors": len(report.FileErrors),

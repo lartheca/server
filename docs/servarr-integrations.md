@@ -1,0 +1,77 @@
+# Servarr integrations (development)
+
+Lartheca connects to existing operator-managed services. It does not install
+them, configure indexers, bypass provider access controls, or include a download
+client. Use only content and sources you are authorized to access.
+
+## Configuration
+
+Set these variables in the server process environment (or a protected local
+service-manager configuration). Do not commit credentials, paste them into
+support logs, or expose service APIs publicly.
+
+| Variable | Meaning |
+| --- | --- |
+| LARTHECA_PROWLARR_URL | Prowlarr base URL, e.g. http://127.0.0.1:9696 |
+| LARTHECA_PROWLARR_API_KEY | Prowlarr API key |
+| LARTHECA_SONARR_URL | Sonarr base URL, e.g. http://127.0.0.1:8989 |
+| LARTHECA_SONARR_API_KEY | Sonarr API key |
+| LARTHECA_SONARR_ROOT_FOLDER | Existing Sonarr root folder |
+| LARTHECA_SONARR_QUALITY_PROFILE_ID | Existing positive numeric profile ID |
+| LARTHECA_RADARR_URL | Radarr base URL, e.g. http://127.0.0.1:7878 |
+| LARTHECA_RADARR_API_KEY | Radarr API key |
+| LARTHECA_RADARR_ROOT_FOLDER | Existing Radarr root folder |
+| LARTHECA_RADARR_QUALITY_PROFILE_ID | Existing positive numeric profile ID |
+| LARTHECA_ACQUISITIONS_ENABLED | Explicitly set true to permit administrator submissions; disabled by default |
+| LARTHECA_ARR_ALLOW_HTTP | Explicitly set true only for a trusted private network requiring non-loopback HTTP; prefer HTTPS |
+
+The URL is the service origin/base path, without /api/v3 or /api/v1,
+credentials, query or fragment. Loopback HTTP is allowed by default. Keep
+TLS verification enabled. API keys are sent only to that configured service
+via the X-Api-Key header. Redirects are rejected. The configuration is
+operator-owned, not editable by a device.
+
+Configure the root and quality profile in the corresponding service first.
+Do not guess a profile ID or select an arbitrary folder. Choose a quality
+profile that fits the authorized source and your storage and network needs.
+The actual media directory must also be a configured ordinary Lartheca
+library (taking container mount/path mappings into account).
+
+## Workflow
+
+1. Configure Sonarr/Radarr and Prowlarr using their native administration
+   interfaces and authorized sources, including their download client.
+2. Start Lartheca with the variables above. On native macOS the existing
+   make run-native inherits the process environment.
+3. In Lartheca administration, open Integrations and test the connections.
+   Prowlarr currently provides connectivity diagnostics; its applications and
+   indexer configuration remain managed in Prowlarr.
+4. An unlocked main administrator profile can explicitly submit a title from
+   its cinema detail page when acquisitions are enabled. The server verifies
+   its TMDB identity, maps series to their TVDB ID, and hands the request to
+   the configured service with the selected quality profile. Existing managed
+   titles are not modified or searched again by duplicate requests.
+5. The status button checks whether the title is managed or the service
+   reports files. This is not a precise download progress meter. After the
+   service imports a file into a Lartheca library, use Analyze and identify
+   to index and associate it.
+
+Ordinary-profile request/approval workflow, automatic post-download import
+and exact acquisition-to-file reconciliation, in-app offline downloads, and
+byte-level queue progress are not implemented in this first version. Never
+treat the submission response as proof that a file has downloaded.
+
+## Verification
+
+Run the HTTP/store tests before restarting the development server:
+
+    (cd server-go && go test ./internal/httpapi ./internal/store)
+
+The integration unit tests exercise configuration and mocked status requests.
+A real end-to-end search/download requires locally configured services and
+authorized source media.
+
+Official API docs:
+- https://prowlarr.com/docs/api/
+- https://sonarr.tv/docs/api/
+- https://radarr.video/docs/api/

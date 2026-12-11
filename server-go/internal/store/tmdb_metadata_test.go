@@ -43,6 +43,22 @@ func TestTMDBAssociationPreservesCatalogue(t *testing.T) {
         } else {
             exec("UPDATE media_items SET metadata=?,external_ids=? WHERE id=?",`{"other":{"keep":true}}`,`{"imdb":"tt123"}`,item)
         }
+        // Reproduce a file already indexed before automatic association was added.
+        exec("UPDATE media_items SET title=?,sort_title=?,year=? WHERE id=?","Avengers - Endgame","Avengers - Endgame",2019,item)
+        candidates,err := s.ListAutomaticTMDBCandidates(ctx,admin,unlock,lib,now)
+        if err != nil || len(candidates)!=1 || candidates[0].ID!=item || candidates[0].Year==nil || *candidates[0].Year!=2019 {
+            t.Fatalf("unassociated existing movie must be selected: %+v %v",candidates,err)
+        }
+        denied,err := s.ListAutomaticTMDBCandidates(ctx,user,userUnlock,lib,now)
+        if err==nil && len(denied)!=0 { t.Fatal("ordinary account received automatic candidates") }
+        auto := &TMDBSnapshot{ID:299534,Title:"Avengers : Endgame",Date:"2019-04-24",Language:"fr"}
+        if err:=s.SetAutomaticTMDBMetadata(ctx,admin,unlock,item,"movie",auto,now);err!=nil { t.Fatal(err) }
+        linked,err:=s.GetCatalogItem(ctx,user,userUnlock,item,now)
+        if err!=nil || linked.TMDB==nil || linked.TMDB.ID!=auto.ID { t.Fatalf("automatic association not visible: %+v %v",linked,err) }
+        candidates,err=s.ListAutomaticTMDBCandidates(ctx,admin,unlock,lib,now)
+        if err!=nil || len(candidates)!=0 { t.Fatalf("associated item selected again: %+v %v",candidates,err) }
+        // Restore the local scanner title to exercise a manual override.
+        exec("UPDATE media_items SET title=?,sort_title=? WHERE id=?","Local title","Local title",item)
         snapshot := &TMDBSnapshot{ID:335983,Title:"Venom",Overview:"Provider description",Date:"2018-10-03",Language:"fr",PosterPath:"/example.jpg"}
         if err := s.SetTMDBMetadata(ctx,user,userUnlock,item,"movie",snapshot,now); err == nil { t.Fatal("ordinary account changed metadata") }
         if err := s.SetTMDBMetadata(ctx,admin,userUnlock,item,"movie",snapshot,now); err == nil { t.Fatal("cross-session unlock accepted") }
@@ -63,11 +79,17 @@ func TestTMDBAssociationPreservesCatalogue(t *testing.T) {
             if !linked && (e["tmdb"]!=nil || m["tmdb"]!=nil) { t.Fatal("association not removed") }
         }
         checkKeys(true)
+        other := *snapshot
+        other.ID++
+        if err := s.SetAutomaticTMDBMetadata(ctx,admin,unlock,item,"movie",&other,now); err == nil { t.Fatal("automatic association overwrote manual link") }
+        checkKeys(true)
         exec("UPDATE libraries SET enabled=? WHERE id=?",false,lib)
         if err := s.SetTMDBMetadata(ctx,admin,unlock,item,"movie",nil,now);err==nil { t.Fatal("disabled library accepted") }
         exec("UPDATE libraries SET enabled=? WHERE id=?",true,lib)
         if err := s.SetTMDBMetadata(ctx,admin,unlock,item,"movie",nil,now.Add(16*time.Minute));err==nil { t.Fatal("expired unlock accepted") }
         if err := s.SetTMDBMetadata(ctx,admin,unlock,item,"movie",nil,now);err!=nil { t.Fatal(err) }
+        checkKeys(false)
+        if err := s.SetAutomaticTMDBMetadata(ctx,admin,unlock,item,"movie",snapshot,now); err == nil { t.Fatal("automatic association restored explicitly removed link") }
         checkKeys(false)
         got,err=s.GetCatalogItem(ctx,user,userUnlock,item,now)
         if err!=nil || got.TMDB!=nil || got.Title!="Local title" { t.Fatalf("unlink lookup: %+v %v",got,err) }

@@ -125,7 +125,13 @@ func TestLibraryStore(t *testing.T) {
 // End to end: the real scanner on a real folder, persisted in each database.
 func TestScannerWithDatabase(t *testing.T) {
 	forEachDB(t, func(t *testing.T, s *Store) {
-		root := t.TempDir()
+		// macOS exposes /var as a symlink to /private/var. The scanner
+		// intentionally accepts only canonical library paths, as supplied
+		// by the managed-library configuration in production.
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, p := range []string{"Dune (2021)/Dune (2021).mkv", "Show/Season 01/Show S01E01.mkv"} {
 			writeFile(t, filepath.Join(root, p))
 		}

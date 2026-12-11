@@ -91,3 +91,23 @@ func catalogError(w http.ResponseWriter, err error) {
 		writeProblem(w, 500, "Catalogue lookup failed", "")
 	}
 }
+
+func (s *Server) catalogTMDBMovie(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.currentSession(w, r)
+	if !ok { return }
+	unlock := r.Header.Values("X-Lartheca-Profile-Unlock")
+	if len(unlock) != 1 {
+		writeProblem(w, 403, "Profile unlock required", "")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("tmdbId"), 10, 64)
+	if err != nil || id <= 0 || id > 2147483647 {
+		writeProblem(w, 400, "Invalid TMDB identifier", "")
+		return
+	}
+	item, err := s.store.FindPlayableTMDBMovie(r.Context(), session, unlock[0], id, time.Now())
+	if err != nil { catalogError(w, err); return }
+	w.Header().Set("Cache-Control", "no-store")
+	attachCatalogArtwork(&item, session.ID, unlock[0])
+	writeJSON(w, 200, item)
+}

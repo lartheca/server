@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -19,7 +20,33 @@ type tmdbCredit struct {
 	ProfilePath string `json:"profile_path"`
 }
 
+type tmdbVideo struct {
+	Key string `json:"key"`
+	Site string `json:"site"`
+	Type string `json:"type"`
+	Official bool `json:"official"`
+	Language string `json:"iso_639_1"`
+}
+var youtubeTrailerKey = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+
+func selectTrailer(videos []tmdbVideo, language string) string {
+	best, score := "", -1
+	for _, v := range videos {
+		if v.Site != "YouTube" || v.Type != "Trailer" || !youtubeTrailerKey.MatchString(v.Key) { continue }
+		rank := 0
+		if v.Official { rank += 4 }
+		if v.Language == language { rank += 2 }
+		if v.Language == "en" { rank++ }
+		if rank > score { best, score = v.Key, rank }
+	}
+	return best
+}
+
 type tmdbDetails struct {
+	BackdropPath string `json:"backdrop_path"`
+	VoteAverage float64 `json:"vote_average"`
+	Videos struct { Results []tmdbVideo `json:"results"` } `json:"videos"`
+
 	ID int64 `json:"id"`
 	Adult *bool `json:"adult"`
 	Title string `json:"title"`
@@ -93,7 +120,8 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	req.URL.Path = "/3/" + media + "/" + strconv.FormatInt(id, 10)
 	values := req.URL.Query()
-	values.Set("append_to_response", "credits,similar,recommendations")
+	values.Set("append_to_response", "credits,similar,recommendations,videos")
+	values.Set("include_video_language", "en,fr,de,es,it,pt,nl,ja")
 	values.Set("include_adult", "false")
 	switch language := r.URL.Query().Get("language"); language {
 	case "fr", "en", "de", "es", "it", "pt", "nl", "ja":
@@ -183,6 +211,9 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"title": title, "original_title": original, "overview": details.Overview,
 		"tagline": details.Tagline, "runtime": runtime, "genres": genres, "studios": studios,
+		"backdrop_id": registerArtwork(details.BackdropPath, "w780", session.ID, unlock[0]),
+		"rating": details.VoteAverage, "trailer_key": selectTrailer(details.Videos.Results, r.URL.Query().Get("language")),
+		"can_request": s.acquisitionAllowed(r.Context(), session, unlock[0], kind),
 		"collection": collection, "cast": credits(details.Credits.Cast, 20, true),
 		"crew": credits(details.Credits.Crew, 30, false),
 		"similar": related(details.Similar), "recommendations": related(details.Recommendations),
