@@ -163,6 +163,15 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 	}
 	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		select {
+		case providerTestSlots <- struct{}{}:
+			defer func() { <-providerTestSlots }()
+		default:
+			writeProblem(w, 429, "Connection test busy", "")
+			return
+		}
+	}
 	configured, err := s.store.ProviderCredentialStatus(r.Context(), session, unlock, integrationSecret(service), time.Now())
 	if err != nil {
 		providerError(w, err)
@@ -221,21 +230,18 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 		// Connection editing never changes download policy; changing the
 		// destination requires explicit reauthorization in Downloads.
 		in.EnableRequests = sameOrigin && saved.EnableRequests
-		in.Root, in.Quality, in.MaxResolution = saved.Root, saved.Quality, saved.MaxResolution
+		in.MaxResolution = saved.MaxResolution
+		if sameOrigin {
+			in.Root, in.Quality = saved.Root, saved.Quality
+		} else {
+			in.Root, in.Quality = "", 0
+		}
 	} else {
 		in.EnableRequests, in.Root, in.Quality, in.MaxResolution = false, "", 0, 0
 	}
 	cfg, err := in.config(service)
 	if err != nil {
 		writeProblem(w, 400, "Invalid integration configuration", "")
-		return
-	}
-	// Keep test requests bounded globally, including saves.
-	select {
-	case providerTestSlots <- struct{}{}:
-		defer func() { <-providerTestSlots }()
-	default:
-		writeProblem(w, 429, "Connection test busy", "")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
