@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Device-bound GET/PUT video progress endpoints persist position and completion per unlocked profile in the existing profile_progress table. Movie and episode access is checked in the same SQL statement; absent progress reads as zero and incomplete. Clients can use the saved position when starting a new HLS session.
+
 - HLS and Direct Stream can extract an explicitly selected embedded text subtitle as a bounded WebVTT resource, returned separately to the player and protected by the same device-bound streaming authorization. Automatic playback honors selection; bitmap subtitles, styling preservation and nonzero source offsets with subtitles remain unsupported.
 
 - Fixed automatic playback validation to check selected audio after examining all streams, regardless of stream order.
