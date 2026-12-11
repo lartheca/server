@@ -1,7 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -80,5 +83,50 @@ func TestDownloadLanguagePolicyValidation(t *testing.T) {
 	p.Audio = "unknown"
 	if p.valid() {
 		t.Fatal("unknown audio language accepted")
+	}
+}
+
+func TestDedicatedRadarrProfileDoesNotModifyBase(t *testing.T) {
+	const base = `{"id":7,"name":"Ultra-HD","language":{"id":-1},"cutoff":2,"upgradeAllowed":true,"minFormatScore":0,"minUpgradeFormatScore":1,"formatItems":[],"items":[{"allowed":true,"quality":{"id":2,"name":"Bluray-2160p","resolution":2160}}]}`
+	var profiles []automaticQualityProfile
+	if err := json.Unmarshal([]byte("["+base+"]"), &profiles); err != nil {
+		t.Fatal(err)
+	}
+	posts := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v3/qualityprofile/7":
+			_, _ = w.Write([]byte(base))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v3/qualityprofile":
+			posts++
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			lang, _ := body["language"].(map[string]any)
+			if body["id"] != nil || lang["id"] != float64(2) || body["cutoff"] != float64(2) || body["upgradeAllowed"] != true {
+				t.Errorf("incorrect clone: %+v", body)
+			}
+			body["id"] = 8
+			_ = json.NewEncoder(w).Encode(body)
+		default:
+			t.Errorf("unexpected provider mutation: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer upstream.Close()
+	cfg, err := (integrationInput{URL: upstream.URL, Credential: "test-key"}).config("radarr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.languagePolicy.Required = true
+	cfg.audioLanguage = 2
+	if _, err := cfg.createRequiredRadarrProfile(context.Background(), profiles, nil, func() bool { return false }); err != errAcquisitionAuthorization || posts != 0 {
+		t.Fatal("unauthorized profile creation")
+	}
+	if id, err := cfg.createRequiredRadarrProfile(context.Background(), profiles, nil, func() bool { return true }); err != nil || id != 8 || posts != 1 {
+		t.Fatalf("profile creation: %d %v (%d posts)", id, err, posts)
 	}
 }
