@@ -176,6 +176,7 @@ func (cfg arrConfig) qbitStatus(ctx context.Context) (map[string]any,error) {
 		endpoint:=*cfg.base
 		endpoint.Path=strings.TrimRight(endpoint.Path,"/")+"/api/v2"+path
 		endpoint.RawPath=""
+		if path=="/torrents/info" { endpoint.RawQuery="filter=downloading" }
 		var body io.Reader
 		if form!=nil { body=strings.NewReader(form.Encode()) }
 		req,err:=http.NewRequestWithContext(ctx,method,endpoint.String(),body)
@@ -209,6 +210,34 @@ func (cfg arrConfig) qbitStatus(ctx context.Context) (map[string]any,error) {
 			result["download_speed"],result["upload_speed"]=data.Download,data.Upload
 		}
 		transfer.Body.Close()
+	}
+	// Only aggregate active-download metrics, never torrent names, paths,
+	// trackers or hashes. qBittorrent reports 8640000 for an unknown ETA.
+	queue,err:=request(http.MethodGet,"/torrents/info",nil,cookies)
+	if err==nil {
+		var rows []struct {
+			Size int64 `json:"size"`
+			Progress float64 `json:"progress"`
+			ETA int64 `json:"eta"`
+		}
+		raw,readErr:=io.ReadAll(io.LimitReader(queue.Body,(8<<20)+1))
+		queue.Body.Close()
+		if readErr==nil&&len(raw)<=8<<20&&json.Unmarshal(raw,&rows)==nil&&rows!=nil {
+			var total,done float64
+			var eta int64
+			knownETA:=len(rows)>0
+			for _,row:=range rows {
+				if row.Size>0&&row.Progress>=0&&row.Progress<=1 {
+					total+=float64(row.Size)
+					done+=float64(row.Size)*row.Progress
+				}
+				if row.ETA<0||row.ETA>=8640000 { knownETA=false }
+				if row.ETA>eta { eta=row.ETA }
+			}
+			result["active_downloads"]=len(rows)
+			if total>0 { result["download_progress"]=done/total }
+			if knownETA { result["eta_seconds"]=eta }
+		}
 	}
 	return result,nil
 }
