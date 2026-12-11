@@ -1,4 +1,4 @@
-.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test video-apple-test video-apple-selftest test-native-import
+.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test video-apple-test video-apple-selftest video-apple-hdr-selftest test-native-import
 
 all: check
 
@@ -77,3 +77,7 @@ test-native-import:
 ## Generate disposable SDR samples and run the Apple matrix for both inputs.
 video-apple-selftest:
 	bash scripts/test-apple-video.sh
+
+## Generate 4K Main10 PQ/HLG samples and test native Apple HDR-to-SDR paths.
+video-apple-hdr-selftest:
+	bash scripts/test-apple-hdr.sh
