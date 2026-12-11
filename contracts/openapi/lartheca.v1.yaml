@@ -1085,6 +1085,37 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /profile/unlock:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: checkCurrentProfileUnlock
+      summary: Check the current unlock without extending its expiry
+      responses:
+        "204": { description: Unlock is valid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [auth]
+      operationId: renewCurrentProfileUnlock
+      summary: Extend a valid unlock after user activity, bounded by the device session
+      responses:
+        "200":
+          description: Renewed unlock expiry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expires_at]
+                properties:
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /profile/language:
     parameters:
       - name: X-Lartheca-Profile-Unlock
