@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -100,6 +102,36 @@ func normalizedArrPath(p string) string {
 	return path.Clean(strings.ReplaceAll(p, "\\", "/"))
 }
 
+// The operator explicitly declares the provider's mount of the local media
+// root. No suffix guessing, filesystem access or automatic Docker discovery.
+func acquisitionLocalPath(remote, remoteRoot, localRoot string) string {
+	if remote == "" || !path.IsAbs(remote) || strings.ContainsAny(remote, "\\\r\n\x00") {
+		return ""
+	}
+	clean := path.Clean(remote)
+	if clean != strings.TrimRight(remote, "/") && remote != "/" {
+		return ""
+	}
+	if remoteRoot == "" {
+		return clean
+	}
+	if !path.IsAbs(remoteRoot) || path.Clean(remoteRoot) != remoteRoot || remoteRoot == "/" ||
+		strings.ContainsAny(remoteRoot, "\\\r\n\x00") || !filepath.IsAbs(localRoot) {
+		return ""
+	}
+	if clean == remoteRoot {
+		return filepath.Clean(localRoot)
+	}
+	if !strings.HasPrefix(clean, remoteRoot+"/") {
+		return ""
+	}
+	return filepath.Join(localRoot, filepath.FromSlash(strings.TrimPrefix(clean, remoteRoot+"/")))
+}
+
+func configuredAcquisitionLocalPath(remote, localRoot string) string {
+	return acquisitionLocalPath(remote, strings.TrimSpace(os.Getenv("LARTHECA_ARR_REMOTE_MEDIA_ROOT")), localRoot)
+}
+
 // Never send new acquisitions to a root outside the configured media
 // libraries, even if it is the only provider root or a legacy saved root.
 func matchingAcquisitionRoot(roots map[string]string, libraryPaths []string, savedRoot string) string {
@@ -123,7 +155,7 @@ func matchingAcquisitionRoot(roots map[string]string, libraryPaths []string, sav
 	return ""
 }
 
-func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPaths []string) (arrConfig, error) {
+func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPaths []string, localRoot string) (arrConfig, error) {
 	var folders []struct {
 		Path string `json:"path"`
 	}
@@ -137,10 +169,12 @@ func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPath
 	roots := map[string]string{}
 	for _, folder := range folders {
 		if folder.Path != "" && len(folder.Path) <= 1024 && !strings.ContainsAny(folder.Path, "\r\n\x00") {
-			roots[normalizedArrPath(folder.Path)] = folder.Path
+			if local := configuredAcquisitionLocalPath(folder.Path, localRoot); local != "" {
+				roots[normalizedArrPath(local)] = folder.Path
+			}
 		}
 	}
-	root := matchingAcquisitionRoot(roots, libraryPaths, cfg.root)
+	root := matchingAcquisitionRoot(roots, libraryPaths, configuredAcquisitionLocalPath(cfg.root, localRoot))
 	quality := bestAcquisitionProfile(profiles, cfg.maxResolution)
 	if root == "" || quality <= 0 {
 		return cfg, errArrConfig
