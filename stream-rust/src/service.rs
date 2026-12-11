@@ -111,27 +111,29 @@ impl EngineService for Engine {
         let id = match mode {
             Mode::DirectPlay => self.sessions.open(req.streaming_token, path, mode).await,
             Mode::Hls => {
-                if req.start_position_ms != 0 || !matches!(req.video_codec.as_str(), "" | "h264" | "copy")
+                if req.start_position_ms != 0 || !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy")
                     || !matches!(req.audio_codec.as_str(), "" | "aac") {
                     return Err(Status::invalid_argument("unsupported HLS options"));
                 }
                 let copy_video = req.video_codec == "copy";
+                let info = probe::probe(&self.cfg.ffprobe, &path).await.map_err(probe_status)?;
+                let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
+                let tone_map = first.is_some_and(|s| s.hdr);
+                let hevc = req.video_codec == "hevc";
                 if copy_video {
-                    let info = probe::probe(&self.cfg.ffprobe, &path).await.map_err(probe_status)?;
-                    let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
                     if !first.is_some_and(|s| s.codec == "h264" && !s.hdr) {
                         return Err(Status::failed_precondition("Direct Stream requires compatible SDR H.264 video"));
                     }
                 }
                 let policy = std::env::var("LARTHECA_HARDWARE_ACCEL").unwrap_or_else(|_| "auto".into());
-                let encoder = if copy_video || policy == "software" {
+                let encoder = if copy_video || hevc || tone_map || policy == "software" {
                     crate::hardware::Encoder::Software
                 } else {
                     let available = self.hardware.get_or_init(crate::hardware::detect).await;
                     crate::hardware::select(available, &policy)
                 };
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path,
-                    req.max_height, req.max_bitrate_bps, copy_video, encoder).await
+                    req.max_height, req.max_bitrate_bps, copy_video, encoder, hevc, tone_map).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
                 self.sessions.open_hls(req.streaming_token, path, job).await
             }
