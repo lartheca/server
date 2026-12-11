@@ -29,6 +29,8 @@ type arrConfig struct {
 	enableRequests bool
 	automatic      bool
 	maxResolution  int
+	languagePolicy downloadLanguagePolicy
+	audioLanguage int
 }
 
 var errArrConfig = errors.New("integration not configured")
@@ -394,9 +396,14 @@ func (s *Server) requestAcquisition(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, library.Paths...)
 			}
 		}
+		cfg.audioLanguage, err = s.acquisitionAudioLanguage(ctx, session, unlock, cfg.languagePolicy)
+		if err != nil || cfg.audioLanguage == 0 {
+			writeProblem(w, 503, "Preferred audio language unavailable", "")
+			return
+		}
 		cfg, err = cfg.resolveAcquisitionDefaults(ctx, paths, s.mediaRoot)
 		if err != nil {
-			writeProblem(w, 409, "No unambiguous root folder or compatible quality profile in the acquisition service", "")
+			writeProblem(w, 409, "No unambiguous root folder or compatible quality and language profile in the acquisition service", "")
 			return
 		}
 	}
