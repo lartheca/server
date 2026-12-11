@@ -108,7 +108,7 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 		writeProblem(w, 400, "Adaptive playback requires H.264 HLS", "")
 		return opt, false
 	}
-	if opt.SubtitleStreamIndex != nil && (*opt.SubtitleStreamIndex < 0 || *opt.SubtitleStreamIndex == 2147483647 || opt.Mode == "direct_play" || opt.StartPositionMs != 0) {
+	if opt.SubtitleStreamIndex != nil && (*opt.SubtitleStreamIndex < 0 || *opt.SubtitleStreamIndex == 2147483647 || opt.Mode == "direct_play") {
 		writeProblem(w, 400, "Invalid subtitle stream selection", "")
 		return opt, false
 	}

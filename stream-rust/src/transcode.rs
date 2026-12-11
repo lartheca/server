@@ -77,7 +77,7 @@ pub async fn start(
         tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).await?;
     }
     if let Some(index) = options.subtitle_stream_index {
-        if let Err(err) = extract_subtitle(input, &dir, index).await {
+        if let Err(err) = extract_subtitle(input, &dir, index, options.start_position_ms).await {
             let _ = tokio::fs::remove_dir_all(&dir).await;
             return Err(err);
         }
@@ -216,7 +216,7 @@ async fn clear_output(dir: &Path) -> std::io::Result<()> {
 
 const SUBTITLE_LIMIT: u64 = 16 * 1024 * 1024;
 
-async fn extract_subtitle(input: &Path, dir: &Path, index: i32) -> anyhow::Result<()> {
+async fn extract_subtitle(input: &Path, dir: &Path, index: i32, start_position_ms: i64) -> anyhow::Result<()> {
     let output = dir.join("subtitles.vtt");
     let mut command = Command::new("ffmpeg");
     command.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
@@ -234,7 +234,107 @@ async fn extract_subtitle(input: &Path, dir: &Path, index: i32) -> anyhow::Resul
     if !meta.is_file() || meta.len() >= SUBTITLE_LIMIT {
         anyhow::bail!("subtitle output too large");
     }
+    if start_position_ms > 0 {
+        let raw = tokio::fs::read_to_string(&output).await?;
+        let shifted = shift_webvtt(&raw, start_position_ms as u64)?;
+        if shifted.len() as u64 >= SUBTITLE_LIMIT {
+            anyhow::bail!("shifted subtitle output too large");
+        }
+        tokio::fs::write(&output, shifted).await?;
+    }
     Ok(())
+}
+
+// FFmpeg emits MM:SS.mmm or HH:MM:SS.mmm. Use integer milliseconds
+// to avoid rounding errors, and reject malformed timing instead of desyncing.
+fn vtt_timestamp(value: &str) -> Option<u64> {
+    let (whole, millis) = value.split_once('.')?;
+    if millis.len() != 3 || !millis.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let parts: Vec<_> = whole.split(':').collect();
+    let (hours, minutes, seconds) = match parts.as_slice() {
+        [m, s] => ("0", *m, *s),
+        [h, m, s] => (*h, *m, *s),
+        _ => return None,
+    };
+    if hours.is_empty() || minutes.len() != 2 || seconds.len() != 2
+        || ![hours, minutes, seconds].iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let h: u64 = hours.parse().ok()?;
+    let m: u64 = minutes.parse().ok()?;
+    let s: u64 = seconds.parse().ok()?;
+    if m >= 60 || s >= 60 {
+        return None;
+    }
+    h.checked_mul(3_600_000)?
+        .checked_add(m * 60_000 + s * 1000 + millis.parse::<u64>().ok()?)
+}
+
+fn format_vtt_timestamp(ms: u64) -> String {
+    format!("{:02}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}
+
+fn shift_webvtt(raw: &str, offset: u64) -> anyhow::Result<String> {
+    let normalized = raw.replace("\r\n", "\n");
+    let mut blocks = normalized.trim_end().split("\n\n");
+    let header = blocks.next().unwrap_or_default();
+    if header.trim() != "WEBVTT" {
+        anyhow::bail!("unsupported WebVTT header");
+    }
+    let mut output = String::from("WEBVTT\n\n");
+    for block in blocks {
+        let block = block.trim_matches('\n');
+        if block.is_empty() {
+            continue;
+        }
+        let mut lines = block.lines();
+        let first = lines.next().unwrap_or_default();
+        if first == "NOTE" || first.starts_with("NOTE ") || first.starts_with("NOTE\t") {
+            continue;
+        }
+        if matches!(first, "STYLE" | "REGION") {
+            output.push_str(block);
+            output.push_str("\n\n");
+            continue;
+        }
+        let (identifier, timing) = if first.contains(" --> ") {
+            (None, first)
+        } else {
+            (Some(first), lines.next().unwrap_or_default())
+        };
+        let (start, rest) = timing.split_once(" --> ").ok_or_else(|| anyhow::anyhow!("invalid WebVTT timing"))?;
+        let end_at = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let start = vtt_timestamp(start.trim()).ok_or_else(|| anyhow::anyhow!("invalid WebVTT start"))?;
+        let end = vtt_timestamp(&rest[..end_at]).ok_or_else(|| anyhow::anyhow!("invalid WebVTT end"))?;
+        if end <= start {
+            anyhow::bail!("invalid WebVTT cue range");
+        }
+        if end <= offset {
+            continue;
+        }
+        if let Some(id) = identifier {
+            output.push_str(id);
+            output.push('\n');
+        }
+        output.push_str(&format_vtt_timestamp(start.saturating_sub(offset)));
+        output.push_str(" --> ");
+        output.push_str(&format_vtt_timestamp(end - offset));
+        output.push_str(&rest[end_at..]);
+        output.push('\n');
+        for line in lines {
+            // Inline karaoke timestamps also require retiming. Reject them
+            // in resumed sessions rather than deliver mismatched cues.
+            if line.split('<').skip(1).any(|tag| tag.as_bytes().first().is_some_and(u8::is_ascii_digit) && tag.contains(':')) {
+                anyhow::bail!("inline WebVTT timestamps are unsupported with resume");
+            }
+            output.push_str(line);
+            output.push('\n');
+        }
+        output.push('\n');
+    }
+    Ok(output)
 }
 
 fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
@@ -394,6 +494,18 @@ pub fn valid_segment(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resumed_subtitles_drop_old_cues_and_clip_overlapping_ones() {
+        let raw = "WEBVTT\n\n00:00.000 --> 00:01.000\nOld\n\nid\n00:01.000 --> 00:04.000 line:90%\nOverlap\n\n00:05.000 --> 00:06.000\nLater\n";
+        let shifted = shift_webvtt(raw, 2000).unwrap();
+        assert!(!shifted.contains("Old"));
+        assert!(shifted.contains("id\n00:00:00.000 --> 00:00:02.000 line:90%\nOverlap"));
+        assert!(shifted.contains("00:00:03.000 --> 00:00:04.000\nLater"));
+        assert_eq!(vtt_timestamp("01:02:03.456"), Some(3_723_456));
+        assert!(shift_webvtt("WEBVTT\n\ninvalid\ntext", 1000).is_err());
+        assert!(shift_webvtt("WEBVTT\n\n00:01.000 --> 00:03.000\n<00:02.000>Text", 1000).is_err());
+    }
+
     #[tokio::test]
     async fn cache_budget_counts_both_variants_and_subtitles() {
         let temp = tempfile::tempdir().unwrap();

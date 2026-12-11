@@ -122,7 +122,7 @@ impl EngineService for Engine {
                 let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
                 validate_start_position(req.start_position_ms, info.duration_ms, copy_video)?;
                 let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
-                let subtitle_stream_index = selected_subtitle_index(req.subtitle_stream_index, req.start_position_ms, &info)?;
+                let subtitle_stream_index = selected_subtitle_index(req.subtitle_stream_index, &info)?;
                 let tone_map = first.is_some_and(|s| s.hdr);
                 let hevc = req.video_codec == "hevc";
                 let adaptive = req.video_codec == "h264_adaptive";
@@ -226,11 +226,11 @@ fn validate_start_position(position: i64, duration: i64, copy_video: bool) -> Re
     Ok(())
 }
 
-fn selected_subtitle_index(encoded: i32, start_position_ms: i64, info: &ProbeResponse) -> Result<Option<i32>, Status> {
+fn selected_subtitle_index(encoded: i32, info: &ProbeResponse) -> Result<Option<i32>, Status> {
     if encoded == 0 {
         return Ok(None);
     }
-    if encoded < 0 || start_position_ms != 0 {
+    if encoded < 0 {
         return Err(Status::invalid_argument("invalid subtitle selection"));
     }
     let index = encoded - 1;
@@ -398,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn subtitle_selection_requires_text_and_zero_offset() {
+    fn subtitle_selection_requires_text() {
         let info = ProbeResponse {
             streams: vec![
                 crate::pb::Stream { index: 0, kind: crate::pb::StreamKind::Subtitle as i32, codec: "subrip".into(), ..Default::default() },
@@ -406,10 +406,10 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert_eq!(selected_subtitle_index(0, 1000, &info).unwrap(), None);
-        assert_eq!(selected_subtitle_index(1, 0, &info).unwrap(), Some(0));
-        for (index, offset) in [(-1, 0), (1, 1000), (5, 0), (2, 0)] {
-            assert_eq!(selected_subtitle_index(index, offset, &info).unwrap_err().code(), Code::InvalidArgument);
+        assert_eq!(selected_subtitle_index(0, &info).unwrap(), None);
+        assert_eq!(selected_subtitle_index(1, &info).unwrap(), Some(0));
+        for index in [-1, 5, 2] {
+            assert_eq!(selected_subtitle_index(index, &info).unwrap_err().code(), Code::InvalidArgument);
         }
     }
 

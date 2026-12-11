@@ -77,7 +77,7 @@ func TestPlaybackSubtitleIndex(t *testing.T) {
         {`{"mode":"direct_play","subtitle_stream_index":3}`, false},
         {`{"mode":"hls","subtitle_stream_index":-1}`, false},
         {`{"mode":"hls","subtitle_stream_index":2147483647}`, false},
-        {`{"mode":"hls","subtitle_stream_index":3,"start_position_ms":1000}`, false},
+        {`{"mode":"hls","subtitle_stream_index":3,"start_position_ms":1000}`, true},
     } {
         w := httptest.NewRecorder()
         got, ok := readPlaybackOptions(w, httptest.NewRequest("POST", "/playback", strings.NewReader(tc.body)))

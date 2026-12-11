@@ -124,7 +124,7 @@ message StartSessionRequest {
   // HLS only: 0 selects the first audio track (legacy default); positive
   // values encode the absolute FFprobe stream index plus one.
   int32 audio_stream_index = 9;
-  // HLS only at source offset zero: 0 disables extraction; a positive
+  // HLS only: 0 disables extraction; a positive
   // value is the absolute text subtitle stream index plus one. The resource
   // is /stream/{session_id}/subtitles.vtt and uses the same streaming token.
   int32 subtitle_stream_index = 10;

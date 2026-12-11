@@ -51,7 +51,7 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 			if !slices.Contains(c.AudioCodecs,track.GetCodec()){audioCompatible=false}
 		}
 	}
-	if !selectedAudioFound || !selectedSubtitleFound || opt.SubtitleStreamIndex != nil && opt.StartPositionMs != 0 { return opt, false }
+	if !selectedAudioFound || !selectedSubtitleFound { return opt, false }
 	if opt.StartPositionMs > 0 && (info.GetDurationMs() <= 0 || opt.StartPositionMs >= info.GetDurationMs()) { return opt, false }
 	if video==nil || video.GetHeight()<=0 || video.GetCodec()=="" {return opt,false}
 	height:=video.GetHeight()
