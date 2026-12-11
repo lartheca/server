@@ -30,9 +30,23 @@ func canonicalLibraryPaths(root string, paths []string) ([]string, error) {
 	}
 	out := make([]string, 0, len(paths))
 	for _, path := range paths {
-		if len(path) > 1024 || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		if path == "" || len(path) > 1024 || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 			return nil, store.ErrLibraryInvalid
 		}
+		// Accept a root-relative folder (e.g. movies) and a harmless trailing
+		// slash. Reject traversal explicitly before cleaning the path.
+		for _, part := range strings.Split(path, string(filepath.Separator)) {
+			if part == ".." {
+				return nil, store.ErrLibraryInvalid
+			}
+		}
+		if !filepath.IsAbs(path) {
+			if !filepath.IsLocal(path) {
+				return nil, store.ErrLibraryInvalid
+			}
+			path = filepath.Join(base, path)
+		}
+		path = filepath.Clean(path)
 		canonical, err := filepath.EvalSymlinks(path)
 		if err != nil || canonical != path {
 			return nil, store.ErrLibraryInvalid
@@ -93,7 +107,7 @@ func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
 	}
 	paths, err := canonicalLibraryPaths(s.mediaRoot, in.Paths)
 	if err != nil {
-		libraryConfigurationError(w, err)
+		writeProblem(w, 400, "Invalid library folders", "Use an existing directory inside the configured server media root, without symbolic links.")
 		return
 	}
 	result, err := s.store.CreateManagedLibrary(r.Context(), session, unlock, in.Name, in.MediaType, paths, *in.Enabled, time.Now())
