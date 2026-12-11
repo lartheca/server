@@ -6,7 +6,9 @@ client. Use only content and sources you are authorized to access.
 
 ## Configuration
 
-Set these variables in the server process environment (or a protected local
+Administrators can now configure Radarr, Sonarr, Prowlarr and qBittorrent through the client. The URL and credentials are encrypted together in the server vault; environment configuration takes precedence and remains read-only in the app. Test and save validate the provider before persistence. Non-loopback HTTP for app settings requires explicit private-network consent; public HTTP, link-local targets and redirects are rejected. HTTPS certificates are verified. The server operator still controls LARTHECA_ACQUISITIONS_ENABLED.
+
+Alternatively, set these variables in the server process environment (or a protected local
 service-manager configuration). Do not commit credentials, paste them into
 support logs, or expose service APIs publicly.
 
@@ -28,8 +30,7 @@ support logs, or expose service APIs publicly.
 The URL is the service origin/base path, without /api/v3 or /api/v1,
 credentials, query or fragment. Loopback HTTP is allowed by default. Keep
 TLS verification enabled. API keys are sent only to that configured service
-via the X-Api-Key header. Redirects are rejected. The configuration is
-operator-owned, not editable by a device.
+via the X-Api-Key header. Redirects are rejected. Environment configuration is operator-owned and not editable by a device. App configuration requires an unlocked main administrator profile.
 
 Configure the root and quality profile in the corresponding service first.
 Do not guess a profile ID or select an arbitrary folder. Choose a quality
@@ -75,3 +76,7 @@ Official API docs:
 - https://prowlarr.com/docs/api/
 - https://sonarr.tv/docs/api/
 - https://radarr.video/docs/api/
+
+## qBittorrent
+
+Configure the Web UI base URL, username and password. The server calls POST /api/v2/auth/login, GET /api/v2/app/version, GET /api/v2/transfer/info and POST /api/v2/auth/logout on that user-configured origin. Only aggregate transfer rates and connection state are returned to the administrator. The provider receives its credentials and the server IP; deleting the configuration stops calls. No torrent mutation or raw torrent listing is exposed. Radarr and Sonarr continue to manage acquisition and import.
