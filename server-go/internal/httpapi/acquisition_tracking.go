@@ -11,25 +11,25 @@ import (
 )
 
 type acquisitionQueueRow struct {
-	ID           int64    `json:"id"`
-	MovieID      int64    `json:"movieId"`
-	SeriesID     int64    `json:"seriesId"`
-	DownloadID   string   `json:"downloadId"`
-	Status       string   `json:"status"`
-	TrackedState string   `json:"trackedDownloadState"`
-	TrackedStateStatus string `json:"trackedDownloadStatus"`
-	Size         *float64 `json:"size"`
-	Left         *float64 `json:"sizeleft"`
-	ETA          string   `json:"estimatedCompletionTime"`
-	TimeLeft     string   `json:"timeleft"`
+	ID                 int64    `json:"id"`
+	MovieID            int64    `json:"movieId"`
+	SeriesID           int64    `json:"seriesId"`
+	DownloadID         string   `json:"downloadId"`
+	Status             string   `json:"status"`
+	TrackedState       string   `json:"trackedDownloadState"`
+	TrackedStateStatus string   `json:"trackedDownloadStatus"`
+	Size               *float64 `json:"size"`
+	Left               *float64 `json:"sizeleft"`
+	ETA                string   `json:"estimatedCompletionTime"`
+	TimeLeft           string   `json:"timeleft"`
 }
 
 func queueState(row acquisitionQueueRow) string {
 	switch {
-	case row.Status == "failed" || row.TrackedState == "failed" || row.TrackedState == "failedPending" || row.TrackedStateStatus == "error":
-		return "failed"
 	case row.TrackedState == "importBlocked":
 		return "import_blocked"
+	case row.Status == "failed" || row.TrackedState == "failed" || row.TrackedState == "failedPending" || row.TrackedStateStatus == "error":
+		return "failed"
 	case row.TrackedState == "importing" || row.TrackedState == "importPending" || row.TrackedState == "imported" || row.Status == "completed":
 		return "importing"
 	case row.Status == "paused":
@@ -85,7 +85,7 @@ func summarizeAcquisitionQueue(rows []acquisitionQueueRow, service string, id in
 	knownSize, knownETA := true, true
 	count := 0
 	for _, row := range rows {
-		if id <= 0 || (service == "radarr" && row.MovieID != id) || (service == "sonarr" && row.SeriesID != id) {
+		if id <= 0 || (service != "radarr" && service != "sonarr") || (service == "radarr" && row.MovieID != id) || (service == "sonarr" && row.SeriesID != id) {
 			continue
 		}
 		next := queueState(row)
