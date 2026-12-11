@@ -398,13 +398,13 @@ mod tests {
         }
     }
 
-    struct Response {
+    struct WireResponse {
         status: u16,
         headers: Vec<(String, String)>,
         body: Vec<u8>,
     }
 
-    impl Response {
+    impl WireResponse {
         fn header(&self, name: &str) -> Option<&str> {
             self.headers
                 .iter()
@@ -423,7 +423,7 @@ mod tests {
         headers: &[(&str, &str)],
         body: &[u8],
         stop_after: Option<usize>,
-    ) -> anyhow::Result<Response> {
+    ) -> anyhow::Result<WireResponse> {
         let mut head = format!("{method} {path} HTTP/1.1\r\nHost: lartheca\r\n");
         for (k, v) in headers {
             head += &format!("{k}: {v}\r\n");
@@ -438,7 +438,7 @@ mod tests {
         head: String,
         body: &[u8],
         stop_after: Option<usize>,
-    ) -> anyhow::Result<Response> {
+    ) -> anyhow::Result<WireResponse> {
         let exchange = async {
             let (mut send, mut recv) = conn.open_bi().await.context("open stream")?;
             let mut req = head;
@@ -471,7 +471,7 @@ mod tests {
                         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
                 })
                 .collect();
-            let mut resp = Response {
+            let mut resp = WireResponse {
                 status,
                 headers,
                 body: Vec::new(),

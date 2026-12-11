@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Fix the Rust gateway test harness response type shadowing the HTTP response used by its fake API, allowing the Apple acceptance tests to compile.
+
 - Accept legacy upload journals without an `indexed` field during native import, using the same false default as the Go recovery decoder. Preserve explicit boolean values and reject incompatible types; the original journals remain unchanged.
 
 - Fix native import on hosts where the Docker SQLite database cannot be opened read-only in WAL mode. Copy the stopped database and recovery sidecars into private writable staging, use Python's SQLite backup API there, validate and remap the copy, and report the failing stage. Regression fixture includes committed WAL data.
