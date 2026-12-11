@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/lartheca/server/server-go/internal/store"
@@ -192,4 +194,52 @@ func languageProfileRank(profile automaticQualityProfile, service string, langua
 		rank++
 	}
 	return rank, required, true
+}
+
+// Create only a separate Radarr profile when an administrator requires a
+// language and no compatible existing profile can be selected. Keep all
+// source quality limits, format scores and upgrade rules. Never PUT or DELETE.
+func (cfg arrConfig) createRequiredRadarrProfile(ctx context.Context, profiles []automaticQualityProfile, formats map[int]map[int]bool, authorize func() bool) (int, error) {
+	if cfg.service != "radarr" || !cfg.languagePolicy.Required || cfg.audioLanguage <= 0 {
+		return 0, errAcquisitionProfile
+	}
+	var candidates []automaticQualityProfile
+	for _, p := range profiles {
+		if p.Language != nil && !strings.HasPrefix(p.Name, "Lartheca - ") {
+			candidates = append(candidates, p)
+		}
+	}
+	baseID := bestAcquisitionProfile(candidates, cfg.maxResolution)
+	if baseID <= 0 {
+		return 0, errAcquisitionProfile
+	}
+	name := "Lartheca - Audio " + strconv.Itoa(cfg.audioLanguage) + " - Base " + strconv.Itoa(baseID)
+	for _, p := range profiles {
+		if p.Name == name {
+			// A conflicting or edited profile is never overwritten.
+			return 0, errAcquisitionProfile
+		}
+	}
+	var body map[string]any
+	if cfg.api(ctx, http.MethodGet, "/qualityprofile/"+strconv.Itoa(baseID), nil, nil, &body) != nil || body == nil || body["id"] != float64(baseID) {
+		return 0, errArrResponse
+	}
+	if _, ok := body["language"].(map[string]any); !ok {
+		return 0, errAcquisitionProfile
+	}
+	delete(body, "id")
+	body["name"] = name
+	body["language"] = map[string]any{"id": cfg.audioLanguage}
+	if authorize == nil || !authorize() {
+		return 0, errAcquisitionAuthorization
+	}
+	var created automaticQualityProfile
+	if cfg.api(ctx, http.MethodPost, "/qualityprofile", nil, body, &created) != nil {
+		return 0, errAcquisitionProfileCreation
+	}
+	if created.ID <= 0 || created.ID == baseID || created.Name != name ||
+		bestLanguageAcquisitionProfile([]automaticQualityProfile{created}, cfg.maxResolution, cfg.service, cfg.audioLanguage, formats, cfg.languagePolicy) != created.ID {
+		return 0, errAcquisitionProfileCreation
+	}
+	return created.ID, nil
 }
