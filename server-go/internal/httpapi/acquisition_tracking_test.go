@@ -85,3 +85,21 @@ func TestAcquisitionTrackingSearchAndWaiting(t *testing.T) {
 		t.Fatalf("import status: %+v", out)
 	}
 }
+
+func TestAcquisitionETARejectsSentinels(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	for _, row := range []acquisitionQueueRow{
+		{ETA: now.Add(351 * 24 * time.Hour).Format(time.RFC3339)},
+		{TimeLeft: "351.00:00:00"},
+		{TimeLeft: "00:00:NaN"},
+		{TimeLeft: "00:00:00"},
+	} {
+		if _, ok := queueETA(row, now); ok {
+			t.Fatalf("invalid ETA accepted: %+v", row)
+		}
+	}
+	row := acquisitionQueueRow{ETA: now.Add(351 * 24 * time.Hour).Format(time.RFC3339), TimeLeft: "01:02:03"}
+	if seconds, ok := queueETA(row, now); !ok || seconds != 3723 {
+		t.Fatalf("valid fallback ETA lost: %v, %v", seconds, ok)
+	}
+}
