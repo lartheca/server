@@ -90,10 +90,11 @@ func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name      string   `json:"name"`
-		MediaType string   `json:"media_type"`
-		Paths     []string `json:"paths"`
-		Enabled   *bool    `json:"enabled"`
+		Name       string   `json:"name"`
+		MediaType  string   `json:"media_type"`
+		Paths      []string `json:"paths"`
+		Enabled    *bool    `json:"enabled"`
+		Restricted bool     `json:"is_restricted,omitempty"`
 	}
 	if !decodeAccess(w, r, &in) {
 		return
@@ -110,7 +111,7 @@ func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 400, "Invalid library folders", "Use an existing directory inside the configured server media root, without symbolic links.")
 		return
 	}
-	result, err := s.store.CreateManagedLibrary(r.Context(), session, unlock, in.Name, in.MediaType, paths, *in.Enabled, time.Now())
+	result, err := s.store.CreateManagedLibraryWithRestriction(r.Context(), session, unlock, in.Name, in.MediaType, paths, *in.Enabled, in.Restricted, time.Now())
 	if err != nil {
 		libraryConfigurationError(w, err)
 		return
