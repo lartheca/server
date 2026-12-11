@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path"
@@ -13,6 +14,10 @@ import (
 )
 
 var downloadSizeReadSlots = make(chan struct{}, 2)
+var errAcquisitionRoot = errors.New("acquisition root mismatch")
+var errAcquisitionProfile = errors.New("acquisition profile unavailable")
+var errAcquisitionProfileCreation = errors.New("acquisition profile creation unconfirmed")
+var errAcquisitionAuthorization = errors.New("acquisition authorization changed")
 
 type automaticQualityItem struct {
 	ID      int  `json:"id"`
@@ -29,6 +34,7 @@ type automaticQualityProfile struct {
 	Language *struct {
 		ID int `json:"id"`
 	} `json:"language"`
+	Name           string                   `json:"name"`
 	MinFormatScore int                      `json:"minFormatScore"`
 	FormatItems    []acquisitionFormatScore `json:"formatItems"`
 	ID             int                      `json:"id"`
@@ -176,7 +182,7 @@ func matchingAcquisitionRoot(roots map[string]string, libraryPaths []string, sav
 	return ""
 }
 
-func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPaths []string, localRoot string) (arrConfig, error) {
+func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPaths []string, localRoot string, authorize func() bool) (arrConfig, error) {
 	var folders []struct {
 		Path string `json:"path"`
 	}
@@ -196,10 +202,17 @@ func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPath
 		}
 	}
 	root := matchingAcquisitionRoot(roots, libraryPaths, configuredAcquisitionLocalPath(cfg.root, localRoot))
+	if root == "" {
+		return cfg, errAcquisitionRoot
+	}
 	formats := cfg.acquisitionFormats(ctx)
 	quality := bestLanguageAcquisitionProfile(profiles, cfg.maxResolution, cfg.service, cfg.audioLanguage, formats, cfg.languagePolicy)
-	if root == "" || quality <= 0 {
-		return cfg, errArrConfig
+	if quality <= 0 {
+		var err error
+		quality, err = cfg.createRequiredRadarrProfile(ctx, profiles, formats, authorize)
+		if err != nil {
+			return cfg, err
+		}
 	}
 	cfg.root, cfg.quality = root, quality
 	return cfg, nil
