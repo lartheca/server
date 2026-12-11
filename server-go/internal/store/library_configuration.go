@@ -89,7 +89,16 @@ func (s *Store) ListManagedLibraries(ctx context.Context, session DeviceSession,
 // CreateManagedLibrary registers canonical paths previously validated by the API.
 // A database write lock serializes configuration changes across API processes.
 func (s *Store) CreateManagedLibrary(ctx context.Context, session DeviceSession, unlock, name, kind string, paths []string, enabled bool, now time.Time) (ManagedLibrary, error) {
-	l := ManagedLibrary{ID: NewID(), Name: name, Universe: LibraryUniverse(kind), MediaType: kind, Paths: paths, Enabled: enabled}
+	return s.CreateManagedLibraryWithRestriction(ctx, session, unlock, name, kind, paths, enabled, false, now)
+}
+
+// Restricted roots may be reserved by an administrator, but remain disabled
+// and receive no implicit grants until a dedicated access flow exists.
+func (s *Store) CreateManagedLibraryWithRestriction(ctx context.Context, session DeviceSession, unlock, name, kind string, paths []string, enabled, restricted bool, now time.Time) (ManagedLibrary, error) {
+	if restricted && enabled {
+		return ManagedLibrary{}, ErrLibraryInvalid
+	}
+	l := ManagedLibrary{ID: NewID(), Name: name, Universe: LibraryUniverse(kind), MediaType: kind, Paths: paths, Enabled: enabled, Restricted: restricted}
 	if l.Universe == "" || strings.TrimSpace(name) == "" || len(paths) < 1 || len(paths) > 16 {
 		return ManagedLibrary{}, ErrLibraryInvalid
 	}
@@ -143,7 +152,7 @@ func (s *Store) CreateManagedLibrary(ctx context.Context, session DeviceSession,
 		if err != nil {
 			return err
 		}
-		res, err = tx.ExecContext(ctx, s.q("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) SELECT ?,?,?,?,?,? WHERE "+providerAdminGuard), append([]any{l.ID, l.Name, l.Universe, false, l.MediaType, l.Enabled}, args...)...)
+		res, err = tx.ExecContext(ctx, s.q("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) SELECT ?,?,?,?,?,? WHERE "+providerAdminGuard), append([]any{l.ID, l.Name, l.Universe, l.Restricted, l.MediaType, l.Enabled}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -158,6 +167,9 @@ func (s *Store) CreateManagedLibrary(ctx context.Context, session DeviceSession,
 			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO library_paths(library_id,path) VALUES (?,?)"), l.ID, path); err != nil {
 				return err
 			}
+		}
+		if l.Restricted {
+			return nil
 		}
 		_, err = tx.ExecContext(ctx, s.q("INSERT INTO library_grants(user_id,library_id,can_play,can_manage) VALUES (?,?,?,?)"), session.UserID, l.ID, true, true)
 		return err
