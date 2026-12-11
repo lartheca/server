@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Validate generated Apple SDR fixtures for codec, dimensions, 8-bit pixel format and BT.709 signaling before running hardware tests. The Apple output matrix also checks rendition height and decoded pixel format.
+
 - Isolate native launcher HLS cache in a private per-run directory and remove that directory after both server processes stop. Add `make video-apple-selftest` to generate disposable H.264 and HEVC SDR fixtures and run the no-fallback Apple acceptance matrix for each input codec.
 
 - Bound each unpublished HLS startup attempt to 60 seconds and apply the existing staged fallback on timeout, not only on nonzero process exit. Never change encoder after publication. Clean up the private job directory when initial permissions cannot be set.

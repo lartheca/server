@@ -936,14 +936,20 @@ mod tests {
                 if adaptive {
                     assert_eq!(adaptive_alignment(&dir, true).await, Alignment::Aligned);
                 }
-                let playlists: &[&str] = if adaptive { &["low.m3u8", "high.m3u8"] } else { &["index.m3u8"] };
-                for playlist in playlists {
+                let playlists: &[(&str, i32)] = if adaptive {
+                    &[("low.m3u8", 360), ("high.m3u8", 480)]
+                } else {
+                    &[("index.m3u8", 480)]
+                };
+                for (playlist, height) in playlists {
                     let output = Command::new("ffprobe").kill_on_drop(true)
-                        .args(["-v","error","-select_streams","v:0","-show_entries","stream=codec_name","-of","default=nw=1"])
+                        .args(["-v","error","-select_streams","v:0","-show_entries","stream=codec_name,height,pix_fmt","-of","default=nw=1"])
                         .arg(dir.join(playlist)).output().await.unwrap();
                     assert!(output.status.success());
-                    assert!(String::from_utf8_lossy(&output.stdout).lines()
-                        .any(|line| line == format!("codec_name={codec}")));
+                    let metadata = String::from_utf8_lossy(&output.stdout);
+                    for expected in [format!("codec_name={codec}"), format!("height={height}"), "pix_fmt=yuv420p".into()] {
+                        assert!(metadata.lines().any(|line| line == expected), "{codec}: {playlist}: {metadata}");
+                    }
                     assert!(Command::new("ffmpeg").kill_on_drop(true)
                         .args(["-v","error","-i"]).arg(dir.join(playlist))
                         .args(["-map","0:v:0","-an","-f","null","-"]).status().await.unwrap().success());
