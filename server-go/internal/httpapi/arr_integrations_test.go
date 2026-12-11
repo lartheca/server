@@ -130,3 +130,19 @@ func TestAutomaticQualitySelection(t *testing.T) {
 		t.Fatal("trailing separator changed path matching")
 	}
 }
+
+func TestAcquisitionRootMustMatchLibrary(t *testing.T) {
+	roots := map[string]string{"/downloads": "/downloads", "/media/films": "/media/films/"}
+	if got := matchingAcquisitionRoot(roots, []string{"/media/films"}, "/downloads"); got != "/media/films/" {
+		t.Fatalf("legacy wrong root selected: %q", got)
+	}
+	if got := matchingAcquisitionRoot(map[string]string{"/downloads": "/downloads"}, []string{"/media/films"}, ""); got != "" {
+		t.Fatalf("unmatched sole root selected: %q", got)
+	}
+	if got := matchingAcquisitionRoot(roots, []string{"/downloads", "/media/films"}, ""); got != "" {
+		t.Fatalf("ambiguous root selected: %q", got)
+	}
+	if got := matchingAcquisitionRoot(roots, []string{"/media/films/"}, "/media/films"); got != "/media/films/" {
+		t.Fatalf("matching path rejected: %q", got)
+	}
+}
