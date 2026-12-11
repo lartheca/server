@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+var downloadSizeReadSlots = make(chan struct{}, 2)
+
 type automaticQualityItem struct {
 	ID      int                    `json:"id"`
 	Allowed bool                   `json:"allowed"`
@@ -165,12 +167,14 @@ func (s *Server) downloadPolicy(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 409, "Managed by server environment", "")
 		return
 	}
-	select {
-	case providerTestSlots <- struct{}{}:
-		defer func() { <-providerTestSlots }()
-	default:
-		writeProblem(w, 429, "Integration busy", "")
-		return
+	if r.Method != http.MethodGet {
+		select {
+		case providerTestSlots <- struct{}{}:
+			defer func() { <-providerTestSlots }()
+		default:
+			writeProblem(w, 429, "Integration busy", "")
+			return
+		}
 	}
 	in, err := s.storedIntegration(r.Context(), session, unlock, service)
 	if err != nil {
@@ -233,9 +237,17 @@ func (s *Server) downloadSizes(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 404, "Connect the service first", "")
 		return
 	}
+	slots := downloadSizeReadSlots
+	if r.Method != http.MethodGet {
+		if _, err := configuredArr(service); err == nil {
+			writeProblem(w, 409, "Managed by server environment", "")
+			return
+		}
+		slots = providerTestSlots
+	}
 	select {
-	case providerTestSlots <- struct{}{}:
-		defer func() { <-providerTestSlots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	default:
 		writeProblem(w, 429, "Integration busy", "")
 		return
