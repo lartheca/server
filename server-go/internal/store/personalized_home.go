@@ -13,15 +13,17 @@ type HomeVideo struct {
 }
 
 type PersonalizedHome struct {
-	Resume []HomeVideo `json:"resume"`
-	Recent []HomeVideo `json:"recent"`
+	Resume    []HomeVideo `json:"resume"`
+	Recent    []HomeVideo `json:"recent"`
+	Favorites []HomeVideo `json:"favorites"`
+	Watchlist []HomeVideo `json:"watchlist"`
 }
 
 // Read only playable indexed videos and the currently unlocked profile's
 // progress. The selected profile is resolved by its opaque unlock, never an ID
 // provided by the caller. Reuse the catalogue's live visibility guard.
 func (s *Store) GetPersonalizedHome(ctx context.Context, session DeviceSession, unlock string, limit int, now time.Time) (PersonalizedHome, error) {
-	out := PersonalizedHome{Resume: []HomeVideo{}, Recent: []HomeVideo{}}
+	out := PersonalizedHome{Resume: []HomeVideo{}, Recent: []HomeVideo{}, Favorites: []HomeVideo{}, Watchlist: []HomeVideo{}}
 	if limit < 1 || limit > 20 {
 		return out, ErrLibraryInvalid
 	}
@@ -44,6 +46,7 @@ func (s *Store) GetPersonalizedHome(ctx context.Context, session DeviceSession, 
 	` + catalogItemFrom + `
 		JOIN profile_unlocks selected ON selected.token_hash=? AND selected.session_id=? AND selected.user_id=?
 		LEFT JOIN profile_progress h ON h.profile_id=selected.profile_id AND h.media_item_id=i.id
+		LEFT JOIN profile_media_flags flags ON flags.profile_id=selected.profile_id AND flags.media_item_id=i.id
 	` + catalogItemWhere + `
 		AND g.can_play=? AND l.universe='video'
 		AND ((l.media_type='movies' AND i.kind='movie') OR (l.media_type='series' AND i.kind='episode'))
@@ -51,13 +54,20 @@ func (s *Store) GetPersonalizedHome(ctx context.Context, session DeviceSession, 
 	`
 	common := append([]any{false, args[3], session.ID, session.UserID}, args...)
 	common = append(common, true)
-	load := func(resume bool) ([]HomeVideo, error) {
+	load := func(shelf string) ([]HomeVideo, error) {
 		items := []HomeVideo{}
 		query := base
 		params := append([]any{}, common...)
-		if resume {
+		if shelf == "resume" {
 			query += " AND h.position>0 AND h.completed=? ORDER BY h.updated_at DESC, i.id DESC LIMIT ?"
 			params = append(params, false, limit)
+		} else if shelf == "favorites" || shelf == "watchlist" {
+			column := "favorite"
+			if shelf == "watchlist" {
+				column = "watchlist"
+			}
+			query += " AND flags." + column + "=? ORDER BY flags.updated_at DESC, i.id DESC LIMIT ?"
+			params = append(params, true, limit)
 		} else {
 			query += " ORDER BY i.added_at DESC, i.id DESC LIMIT ?"
 			params = append(params, limit)
@@ -77,11 +87,19 @@ func (s *Store) GetPersonalizedHome(ctx context.Context, session DeviceSession, 
 		}
 		return items, rows.Err()
 	}
-	out.Resume, err = load(true)
+	out.Resume, err = load("resume")
 	if err != nil {
 		return PersonalizedHome{}, err
 	}
-	out.Recent, err = load(false)
+	out.Recent, err = load("recent")
+	if err != nil {
+		return PersonalizedHome{}, err
+	}
+	out.Favorites, err = load("favorites")
+	if err != nil {
+		return PersonalizedHome{}, err
+	}
+	out.Watchlist, err = load("watchlist")
 	if err != nil {
 		return PersonalizedHome{}, err
 	}
