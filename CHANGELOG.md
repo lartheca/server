@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Add administrator-only TMDB association, refresh and removal for visible local movies and series. Preserve scanner titles, other provider identifiers, files and profile progress; expose verified localized metadata and short-lived artwork references in the authorized catalogue. No new database migration.
+
 - Fix the Rust gateway test harness response type shadowing the HTTP response used by its fake API, allowing the Apple acceptance tests to compile.
 
 - Accept legacy upload journals without an `indexed` field during native import, using the same false default as the Go recovery decoder. Preserve explicit boolean values and reject incompatible types; the original journals remain unchanged.
