@@ -77,6 +77,8 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("GET /api/v1/media/{itemId}", s.catalogItem)
 		mux.HandleFunc("GET /api/v1/catalog/tmdb/movie/{tmdbId}", s.catalogTMDBMovie)
 		mux.HandleFunc("GET /api/v1/home", s.personalizedHome)
+		mux.HandleFunc("GET /api/v1/admin/integrations/{service}/status", s.arrStatus)
+		mux.HandleFunc("POST /api/v1/acquisition/{kind}/{tmdbId}", s.requestAcquisition)
 		mux.HandleFunc("GET /api/v1/media/{itemId}/probe", s.probeVideo)
 		mux.HandleFunc("PUT /api/v1/admin/media/{itemId}/metadata/tmdb", s.editTMDBMetadata)
 		mux.HandleFunc("DELETE /api/v1/admin/media/{itemId}/metadata/tmdb", s.editTMDBMetadata)
