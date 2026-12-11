@@ -123,6 +123,8 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("POST /api/v1/profile/unlock", s.profileUnlockStatus)
 		mux.HandleFunc("GET /api/v1/profile/language", s.profileLanguage)
 		mux.HandleFunc("PUT /api/v1/profile/language", s.profileLanguage)
+		mux.HandleFunc("GET /api/v1/profile/home-preferences", s.profileHomePreferences)
+		mux.HandleFunc("PUT /api/v1/profile/home-preferences", s.profileHomePreferences)
 		mux.HandleFunc("GET /api/v1/profiles", s.listProfiles)
 		mux.HandleFunc("POST /api/v1/profiles", s.createSecondaryProfile)
 		mux.HandleFunc("PATCH /api/v1/profiles/{profileId}", s.updateProfileAvatar)
