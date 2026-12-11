@@ -79,4 +79,4 @@ Official API docs:
 
 ## qBittorrent
 
-Configure the Web UI base URL, username and password. The server calls POST /api/v2/auth/login, GET /api/v2/app/version, GET /api/v2/transfer/info and POST /api/v2/auth/logout on that user-configured origin. Only aggregate transfer rates and connection state are returned to the administrator. The provider receives its credentials and the server IP; deleting the configuration stops calls. No torrent mutation or raw torrent listing is exposed. Radarr and Sonarr continue to manage acquisition and import.
+Configure the Web UI base URL, username and password. The server calls POST /api/v2/auth/login, GET /api/v2/app/version, GET /api/v2/transfer/info, GET /api/v2/torrents/info?filter=downloading and POST /api/v2/auth/logout on that user-configured origin. Only aggregate transfer rates, active download count, size-weighted progress, longest known ETA and connection state are returned to the administrator. The provider receives its credentials and the server IP; deleting the configuration stops calls. No torrent mutation or raw torrent listing is exposed. Radarr and Sonarr continue to manage acquisition and import.
