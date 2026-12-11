@@ -84,14 +84,14 @@ func (s *Server) associateScannedTMDB(ctx context.Context, session store.DeviceS
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	configured, err := s.store.ProviderCredentialStatus(ctx, session, unlock, "tmdb", time.Now())
-	if err != nil || !configured || s.vault == nil {
-		report.Deferred++
-		return report
-	}
 	items, err := s.store.ListAutomaticTMDBCandidates(ctx, session, unlock, libraryID, time.Now())
 	if err != nil { report.Errors++; return report }
 	if len(items) == 0 { return report }
+	configured, err := s.store.ProviderCredentialStatus(ctx, session, unlock, "tmdb", time.Now())
+	if err != nil || !configured || s.vault == nil {
+		report.Deferred = len(items)
+		return report
+	}
 	select {
 	case discoverySlots <- struct{}{}:
 		defer func(){ <-discoverySlots }()
@@ -113,15 +113,18 @@ func (s *Server) associateScannedTMDB(ctx context.Context, session store.DeviceS
 		if err != nil || !configured { report.Deferred += len(items)-i; break }
 		item, err := s.store.GetCatalogItem(ctx, session, unlock, candidate.ID, time.Now())
 		if err != nil || item.LibraryID != libraryID || item.ParentID != nil || item.TMDB != nil ||
-			item.Year == nil || item.Title != candidate.Title ||
+			item.Year == nil || candidate.Year == nil || *item.Year != *candidate.Year ||
+			item.Kind != candidate.Kind || item.Title != candidate.Title ||
 			utf8.RuneCountInString(item.Title) > 100 || strings.TrimSpace(item.Title) == "" {
 			report.Deferred++
 			continue
 		}
 		req, err := providerCheckRequest(ctx, "tmdb", string(plain))
-		if err != nil { report.Errors++; break }
+		if err != nil { report.Errors++; report.Deferred += len(items)-i-1; break }
 		values := req.URL.Query()
-		values.Set("query", item.Title)
+		// The scanner commonly uses "Avengers - Endgame" where TMDB
+		// uses a colon. Search by normalized words, then compare exactly.
+		values.Set("query", matchingTitle(item.Title))
 		values.Set("language", language)
 		values.Set("include_adult", "false")
 		values.Set("page", "1")
