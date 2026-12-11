@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- HLS playlist rewriting validates generated tags, rendition-specific segment names and initialization maps before inserting streaming tokens. Unknown URI-bearing tags and cross-rendition references fail closed.
+
 - Automatic playback can select HEVC fMP4 HLS when the client explicitly advertises `hls_fmp4` and HEVC but lacks H.264. H.264 remains preferred for HLS and compatible native playback is unchanged.
 
 - Opt-in adaptive HEVC HLS adds two software fMP4 variants with aligned closed GOPs, separate hvc1 initialization files and variant-specific authenticated map rewriting. Hardware adaptive encoding and measured peak bandwidth remain pending.
