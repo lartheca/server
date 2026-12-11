@@ -162,3 +162,54 @@ func libraryConfigurationError(w http.ResponseWriter, err error) {
 		writeProblem(w, 500, "Library operation failed", "")
 	}
 }
+
+func (s *Server) deleteEmptyLibrary(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.mainSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.libraryMu.TryLock() {
+		writeProblem(w, 409, "Library operation in progress", "")
+		return
+	}
+	defer s.libraryMu.Unlock()
+	id := r.PathValue("libraryId")
+	if !accountCursor.MatchString(id) {
+		libraryConfigurationError(w, store.ErrLibraryInvalid)
+		return
+	}
+	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
+	items, err := s.store.ListManagedLibraries(r.Context(), session, unlock, time.Now())
+	if err != nil {
+		libraryConfigurationError(w, err)
+		return
+	}
+	for _, item := range items {
+		if item.ID != id {
+			continue
+		}
+		if item.Restricted {
+			// A reserved root must not accidentally become eligible for
+			// ordinary indexing while it still contains private files.
+			paths, err := canonicalLibraryPaths(s.mediaRoot, item.Paths)
+			if err != nil {
+				libraryConfigurationError(w, err)
+				return
+			}
+			for _, path := range paths {
+				entries, err := os.ReadDir(path)
+				if err != nil || len(entries) != 0 {
+					writeProblem(w, 409, "Reserved folder is not empty", "")
+					return
+				}
+			}
+		}
+		if err := s.store.DeleteEmptyLibrary(r.Context(), session, unlock, id, time.Now()); err != nil {
+			libraryConfigurationError(w, err)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	libraryConfigurationError(w, store.ErrLibraryNotFound)
+}
