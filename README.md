@@ -81,6 +81,7 @@ make check        # fmt, lint, tests for both sides
 | `LARTHECA_MEDIA_DIR` | `/media` | both (the engine refuses any file outside it) |
 | `LARTHECA_FFPROBE` | `ffprobe` | engine |
 | `LARTHECA_TRANSCODING` | `true` | engine |
+| `LARTHECA_HARDWARE_ADAPTIVE` | `false` | engine; experimental two-rendition hardware encoding |
 | `LARTHECA_GPU_TONE_MAPPING` | `false` | engine; experimental GPU HDR conversion, falls back before publication |
 | `LARTHECA_SHUTDOWN_GRACE` | `10s` | api |
 
@@ -92,3 +93,6 @@ make check        # fmt, lint, tests for both sides
 ### Experimental GPU HDR conversion
 
 Set `LARTHECA_GPU_TONE_MAPPING=true` to try GPU tone mapping after selecting a working hardware encoder (`LARTHECA_HARDWARE_ACCEL=auto|vaapi|qsv|nvenc|videotoolbox|software`). VAAPI and Intel QSV require PQ and detected mastering metadata; NVIDIA uses the NVIDIA GPU OpenCL runtime and supports PQ/HLG. VideoToolbox keeps CPU tone mapping. Expose the appropriate render device or NVIDIA runtime and install compatible host/container drivers. A compiled-in FFmpeg filter is not proof of device support. On startup failure, the engine retries CPU tone mapping with hardware encoding and then pure software, before serving any asset. Decoding and scaling remain CPU-side; NVIDIA additionally transfers the mapped frame back to host memory for NVENC. Dolby Vision and HDR10+ dynamic metadata conversion is not validated. The optional GPU path is disabled by default until tested on actual devices.
+
+
+Adaptive H.264 and HEVC can also try VAAPI, QSV or NVENC by setting `LARTHECA_HARDWARE_ADAPTIVE=true`. Each rendition uses its own encoder in a shared FFmpeg process. Both playlists must have matching segment durations before the master is exposed; after publication, detected misalignment terminates the job rather than switching encoders. Hardware session limits and switching on actual clients must still be validated. Software remains the default for adaptive HLS.

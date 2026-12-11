@@ -112,7 +112,7 @@ message StartSessionRequest {
   PlaybackMode mode = 3;
   // Transcode targets, ignored for Direct Play. video_codec=copy selects
   // HLS remux with AAC audio; height and bitrate must be zero in copy mode.
-  // h264_adaptive and hevc_adaptive select two software renditions (MPEG-TS
+  // h264_adaptive and hevc_adaptive select two renditions (MPEG-TS
   // and fragmented MP4 respectively); the
   // existing height and bitrate cap the upper rendition.
   string video_codec = 4;

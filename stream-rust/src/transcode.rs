@@ -53,7 +53,7 @@ pub async fn start(
 ) -> anyhow::Result<Arc<HlsJob>> {
     let HlsOptions { height, bitrate, copy_video, .. } = options;
     let permit = slots.try_acquire_owned()?;
-    if options.adaptive && (options.copy_video || options.encoder != crate::hardware::Encoder::Software || height < 480 || bitrate < 1_500_000) {
+    if options.adaptive && (options.copy_video || options.encoder == crate::hardware::Encoder::VideoToolbox || height < 480 || bitrate < 1_500_000) {
         anyhow::bail!("unsupported adaptive HLS options");
     }
     if !copy_video {
@@ -112,7 +112,7 @@ pub async fn start(
                 _ = &mut deadline => break,
                 result = child.wait() => {
                     match result {
-                        Ok(status) if status.success() => {
+                        Ok(status) if status.success() && (!active_options.adaptive || adaptive_alignment(&work_dir, true).await == Alignment::Aligned) => {
                             // A short job can finish between cache checks.
                             // Validate its final footprint before retaining it.
                             if !within_cache_budget(&work_dir, limit).await {
@@ -154,6 +154,11 @@ pub async fn start(
                 _ = tick.tick() => {
                     if !within_cache_budget(&work_dir, limit).await {
                         tracing::warn!("HLS cache budget exceeded or unreadable");
+                        break;
+                    }
+                    if active_options.adaptive && published.load(Ordering::Acquire)
+                        && adaptive_alignment(&work_dir, false).await == Alignment::Misaligned {
+                        tracing::warn!("HLS renditions lost alignment after publication");
                         break;
                     }
                     if !published.load(Ordering::Acquire) && publish_playlist_if_ready(&work_dir, active_options).await {
@@ -417,6 +422,7 @@ fn adaptive_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
     let mut command = Command::new("ffmpeg");
     command.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
+    options.encoder.init_pipeline(&mut command, options.gpu_tone_map);
     if options.start_position_ms > 0 {
         command.arg("-ss").arg(format!("{}.{:03}", options.start_position_ms / 1000, options.start_position_ms % 1000));
     }
@@ -426,16 +432,35 @@ fn adaptive_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
     // Closed GOPs and identical forced keyframe times align the renditions.
     for (name, height, bitrate) in [("low", 360, low_bitrate(options)), ("high", options.height, options.bitrate)] {
         command.args(["-map", "0:V:0", "-map"]).arg(&audio_map)
-            .args(["-sn", "-dn", "-map_metadata", "-1", "-c:v", crate::hardware::Encoder::Software.codec(options.hevc), "-preset", "veryfast", "-vf"])
-            .arg(video_filter(crate::hardware::Encoder::Software, height, options.tone_map))
+            .args(["-sn", "-dn", "-map_metadata", "-1", "-c:v", options.encoder.codec(options.hevc), "-vf"])
+            .arg(pipeline_filter(options.encoder, height, options.tone_map, options.gpu_tone_map))
             .arg("-b:v").arg(bitrate.to_string())
             .arg("-maxrate").arg(bitrate.to_string())
             .arg("-bufsize").arg((bitrate * 2).to_string())
             .args(["-threads", "2", "-flags", "+cgop"]);
+        use crate::hardware::Encoder;
+        match options.encoder {
+            Encoder::Software => {
+                command.args(["-preset", "veryfast"]);
+                if options.hevc {
+                    command.args(["-x265-params", "pools=2:frame-threads=2:open-gop=0:scenecut=0"]);
+                } else {
+                    command.args(["-sc_threshold", "0"]);
+                }
+            }
+            Encoder::Nvenc => {
+                command.args(["-bf", "0", "-forced-idr", "1", "-no-scenecut", "1"]);
+            }
+            Encoder::Qsv => {
+                command.args(["-bf", "0", "-forced_idr", "1", "-adaptive_i", "0"]);
+            }
+            Encoder::Vaapi => {
+                command.args(["-bf", "0", "-idr_interval", "0"]);
+            }
+            Encoder::VideoToolbox => {}
+        }
         if options.hevc {
-            command.args(["-x265-params", "pools=2:frame-threads=2:open-gop=0:scenecut=0", "-tag:v", "hvc1"]);
-        } else {
-            command.args(["-sc_threshold", "0"]);
+            command.args(["-tag:v", "hvc1"]);
         }
         command.args(["-force_key_frames", "expr:gte(t,n_forced*4)"]);
         if options.tone_map {
@@ -459,6 +484,9 @@ async fn publish_playlist_if_ready(dir: &Path, options: HlsOptions) -> bool {
     if !options.adaptive {
         return playlist_ready(dir).await;
     }
+    if adaptive_alignment(dir, false).await != Alignment::Aligned {
+        return false;
+    }
     for name in ["low", "high"] {
         let path = dir.join(format!("{name}.m3u8"));
         if !tokio::fs::symlink_metadata(path).await.is_ok_and(|m| m.is_file() && m.len() > 0) {
@@ -475,6 +503,49 @@ async fn publish_playlist_if_ready(dir: &Path, options: HlsOptions) -> bool {
     let version = if options.hevc { 7 } else { 6 };
     let master = format!("#EXTM3U\n#EXT-X-VERSION:{version}\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH={}\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH={}\nhigh.m3u8\n", bandwidth(low_bitrate(options)), bandwidth(options.bitrate));
     tokio::fs::write(dir.join("index.m3u8"), master).await.is_ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Alignment {
+    Pending,
+    Aligned,
+    Misaligned,
+}
+
+// Compare the common prefix: one encoder may be a little ahead of the other.
+// At completion the full segment count must match as well. Durations are
+// checked to 1 ms; this is a guard, not a proof of decoder switching quality.
+fn compare_durations(low: &[f64], high: &[f64], finished: bool) -> Alignment {
+    if low.is_empty() || high.is_empty() {
+        return if finished { Alignment::Misaligned } else { Alignment::Pending };
+    }
+    if (finished && low.len() != high.len()) || low.iter().zip(high).any(|(a, b)| {
+        !a.is_finite() || !b.is_finite() || *a <= 0.0 || *b <= 0.0 || (a - b).abs() > 0.001
+    }) {
+        return Alignment::Misaligned;
+    }
+    Alignment::Aligned
+}
+
+async fn adaptive_alignment(dir: &Path, finished: bool) -> Alignment {
+    async fn durations(path: &Path) -> Option<Vec<f64>> {
+        let meta = tokio::fs::symlink_metadata(path).await.ok()?;
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return None;
+        }
+        let raw = tokio::fs::read_to_string(path).await.ok()?;
+        if raw.lines().next() != Some("#EXTM3U") {
+            return None;
+        }
+        raw.lines().filter_map(|line| line.strip_prefix("#EXTINF:"))
+            .map(|value| value.split_once(',')?.0.parse::<f64>().ok())
+            .collect()
+    }
+    match (durations(&dir.join("low.m3u8")).await, durations(&dir.join("high.m3u8")).await) {
+        (Some(low), Some(high)) => compare_durations(&low, &high, finished),
+        _ if finished => Alignment::Misaligned,
+        _ => Alignment::Pending,
+    }
 }
 
 pub fn variant_playlist(name: &str) -> bool {
@@ -726,6 +797,34 @@ mod tests {
             assert!(probe.status.success());
             let expected = if hevc { "hevc" } else { "h264" };
             assert!(String::from_utf8_lossy(&probe.stdout).lines().any(|line| line == expected));
+        }
+    }
+
+    #[test]
+    fn adaptive_alignment_checks_shared_prefix_and_final_count() {
+        assert_eq!(compare_durations(&[4.0, 4.0], &[4.0], false), Alignment::Aligned);
+        assert_eq!(compare_durations(&[4.0, 4.0], &[4.0], true), Alignment::Misaligned);
+        assert_eq!(compare_durations(&[4.0], &[4.04], false), Alignment::Misaligned);
+        assert_eq!(compare_durations(&[4.0], &[], false), Alignment::Pending);
+        assert_eq!(compare_durations(&[4.0, 1.0], &[4.0, 1.0], true), Alignment::Aligned);
+    }
+
+    #[test]
+    fn adaptive_hardware_commands_use_two_requested_encoders() {
+        use crate::hardware::Encoder;
+        for encoder in [Encoder::Vaapi, Encoder::Qsv, Encoder::Nvenc] {
+            for hevc in [false, true] {
+                let options = HlsOptions {
+                    height: 720, bitrate: 3_000_000, copy_video: false,
+                    encoder, hevc, adaptive: true, tone_map: true, gpu_tone_map: true,
+                    audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
+                };
+                let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
+                let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
+                assert_eq!(args.iter().filter(|arg| arg.as_ref() == encoder.codec(hevc)).count(), 2);
+                assert!(!args.iter().any(|arg| arg == "-preset" || arg == "-x265-params"));
+                assert_eq!(args.iter().filter(|arg| arg.as_ref() == "-force_key_frames").count(), 2);
+            }
         }
     }
 

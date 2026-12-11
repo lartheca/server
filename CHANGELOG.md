@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Experimental hardware adaptive H.264/HEVC encoding for VAAPI, QSV and NVENC (opt in with `LARTHECA_HARDWARE_ADAPTIVE=true`), with codec-specific forced IDR options, shared cache accounting and staged pre-publication fallback. Adaptive jobs check common segment durations before publication and final segment counts on completion. Real-device switching validation remains pending.
+
 - Experimental GPU HDR-to-SDR conversion for VAAPI, Intel QSV and NVIDIA OpenCL/NVENC, gated by detected HDR metadata and `LARTHECA_GPU_TONE_MAPPING=true`. Startup fallback proceeds through CPU tone mapping plus GPU encoding, then software encoding. Decoding remains on CPU. Dynamic HDR metadata and real GPU validation are pending.
 
 - HLS playlist rewriting validates generated tags, rendition-specific segment names and initialization maps before inserting streaming tokens. Unknown URI-bearing tags and cross-rendition references fail closed.

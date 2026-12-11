@@ -135,7 +135,8 @@ impl EngineService for Engine {
                     }
                 }
                 let policy = std::env::var("LARTHECA_HARDWARE_ACCEL").unwrap_or_else(|_| "auto".into());
-                let encoder = if copy_video || adaptive || policy == "software" {
+                let hardware_adaptive = std::env::var("LARTHECA_HARDWARE_ADAPTIVE").as_deref() == Ok("true");
+                let mut encoder = if copy_video || (adaptive && !hardware_adaptive) || policy == "software" {
                     crate::hardware::Encoder::Software
                 } else {
                     // H.264 support does not imply HEVC support on the same GPU.
@@ -143,6 +144,9 @@ impl EngineService for Engine {
                     let available = cache.get_or_init(|| crate::hardware::detect(hevc)).await;
                     crate::hardware::select(available, &policy)
                 };
+                if adaptive && encoder == crate::hardware::Encoder::VideoToolbox {
+                    encoder = crate::hardware::Encoder::Software;
+                }
                 // GPU tone mapping is opt-in until validated on real devices.
                 // Unknown metadata and unsupported backends use the CPU path.
                 let gpu_tone_map = tone_map
