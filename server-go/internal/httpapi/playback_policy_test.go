@@ -89,3 +89,18 @@ func TestAutoStartPositionRequiresTranscode(t *testing.T) {
         t.Fatal("offset at end of source must be rejected")
     }
 }
+
+func TestAutoSelectedAudioIsIndependentOfStreamOrder(t *testing.T) {
+    index := int32(7)
+    opt := playbackOptions{Mode: "auto", AudioStreamIndex: &index, Capabilities: &playerCapabilities{
+        Containers: []string{"mov"}, VideoCodecs: []string{"h264"}, AudioCodecs: []string{"aac"}, MaxHeight: 1080, HLS: true,
+    }}
+    video := &pb.Stream{Index: 1, Kind: pb.StreamKind_STREAM_KIND_VIDEO, Codec: "h264", Height: 720}
+    audio := &pb.Stream{Index: 7, Kind: pb.StreamKind_STREAM_KIND_AUDIO, Codec: "aac"}
+    for _, streams := range [][]*pb.Stream{{video, audio}, {audio, video}} {
+        info := &pb.ProbeResponse{Container: "mov", DurationMs: 10000, Streams: streams}
+        if got, ok := choosePlayback(opt, info, true); !ok || got.Mode != "direct_stream" {
+            t.Fatalf("valid audio selection depends on stream order: %+v, %v", got, ok)
+        }
+    }
+}

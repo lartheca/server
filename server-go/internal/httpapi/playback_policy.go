@@ -38,9 +38,7 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 	for _,track:=range info.GetStreams(){
 		switch track.GetKind(){
 		case pb.StreamKind_STREAM_KIND_VIDEO:
-			if !selectedAudioFound { return opt, false }
-	if opt.StartPositionMs > 0 && (info.GetDurationMs() <= 0 || opt.StartPositionMs >= info.GetDurationMs()) { return opt, false }
-	if video==nil{video=track}
+			if video==nil{video=track}
 		case pb.StreamKind_STREAM_KIND_AUDIO:
 			if opt.AudioStreamIndex != nil && track.GetIndex() == *opt.AudioStreamIndex {
 				selectedAudioFound = true
@@ -48,6 +46,8 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 			if !slices.Contains(c.AudioCodecs,track.GetCodec()){audioCompatible=false}
 		}
 	}
+	if !selectedAudioFound { return opt, false }
+	if opt.StartPositionMs > 0 && (info.GetDurationMs() <= 0 || opt.StartPositionMs >= info.GetDurationMs()) { return opt, false }
 	if video==nil || video.GetHeight()<=0 || video.GetCodec()=="" {return opt,false}
 	height:=video.GetHeight()
 	originalBitrate:=float64(0)
