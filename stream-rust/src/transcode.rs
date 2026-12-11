@@ -830,6 +830,66 @@ mod tests {
 
     // Real-device acceptance test. Deliberately run hls_command directly:
     // the production fallback must not turn a failed GPU test into a pass.
+    // Require hardware surfaces explicitly in the decoder probe, so an
+    // accidental software decode cannot satisfy the hwdownload filter.
+    #[tokio::test]
+    #[ignore = "requires native macOS, VideoToolbox and a short 8-bit SDR clip"]
+    async fn apple_video_matrix() {
+        use crate::hardware::Encoder;
+        assert!(cfg!(target_os = "macos"), "run this test natively on macOS");
+        let input = PathBuf::from(std::env::var_os("LARTHECA_TEST_SDR_SAMPLE")
+            .expect("set LARTHECA_TEST_SDR_SAMPLE to a short 8-bit SDR H.264/HEVC clip"));
+        let (info, hdr) = crate::probe::probe_with_hdr(Path::new("ffprobe"), &input).await.unwrap();
+        assert!(!hdr.is_hdr(), "SDR sample required");
+        let video = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32).unwrap();
+        assert!(matches!(video.codec.as_str(), "h264" | "hevc"));
+        assert!(video.height >= 480 && (4_000..=20_000).contains(&info.duration_ms));
+        let mut decoder = Command::new("ffmpeg");
+        decoder.kill_on_drop(true).stdin(Stdio::null())
+            .args(["-v", "error", "-hwaccel:V:0", "videotoolbox",
+                "-hwaccel_output_format:V:0", "videotoolbox_vld", "-i"])
+            .arg(&input)
+            .args(["-map", "0:V:0", "-an", "-vf", "hwdownload,format=nv12",
+                "-frames:v", "16", "-f", "null", "-"]);
+        assert!(tokio::time::timeout(Duration::from_secs(30), decoder.status())
+            .await.unwrap().unwrap().success(), "VideoToolbox hardware surface test failed");
+        let temp = tempfile::tempdir().unwrap();
+        for hevc in [false, true] {
+            for adaptive in [false, true] {
+                let codec = if hevc { "hevc" } else { "h264" };
+                let dir = temp.path().join(format!("{codec}-{adaptive}"));
+                tokio::fs::create_dir(&dir).await.unwrap();
+                let options = HlsOptions {
+                    height: 480, bitrate: 1_500_000, copy_video: false,
+                    encoder: Encoder::VideoToolbox, hevc, adaptive,
+                    tone_map: false, gpu_tone_map: false, dynamic_tone_map: false,
+                    apple_decode: true, audio_stream_index: None, subtitle_stream_index: None,
+                    bitmap_subtitle_index: None, start_position_ms: 0,
+                };
+                let mut cmd = hls_command(&input, &dir, options);
+                cmd.stderr(Stdio::inherit());
+                assert!(tokio::time::timeout(Duration::from_secs(90), cmd.status())
+                    .await.unwrap().unwrap().success(), "{codec} adaptive={adaptive}");
+                assert!(publish_playlist_if_ready(&dir, options).await);
+                if adaptive {
+                    assert_eq!(adaptive_alignment(&dir, true).await, Alignment::Aligned);
+                }
+                let playlists: &[&str] = if adaptive { &["low.m3u8", "high.m3u8"] } else { &["index.m3u8"] };
+                for playlist in playlists {
+                    let output = Command::new("ffprobe").kill_on_drop(true)
+                        .args(["-v","error","-select_streams","v:0","-show_entries","stream=codec_name","-of","default=nw=1"])
+                        .arg(dir.join(playlist)).output().await.unwrap();
+                    assert!(output.status.success());
+                    assert!(String::from_utf8_lossy(&output.stdout).lines()
+                        .any(|line| line == format!("codec_name={codec}")));
+                    assert!(Command::new("ffmpeg").kill_on_drop(true)
+                        .args(["-v","error","-i"]).arg(dir.join(playlist))
+                        .args(["-map","0:v:0","-an","-f","null","-"]).status().await.unwrap().success());
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     #[ignore = "requires a real GPU, compatible drivers and a short HDR sample"]
     async fn hardware_video_matrix() {

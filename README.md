@@ -103,6 +103,15 @@ make run-native
 
 The importer uses the host's `sqlite3` backup command to copy the database including committed WAL data, checks integrity and foreign keys, remaps only `library_paths.path` and `media_files.path` from the exact `/media/` prefix, and copies both 32-byte identity/vault keys. It leaves the Docker source untouched and refuses existing native config, unknown schema versions, custom database URLs, unsupported paths or unresolved upload journals. Override the source config root with `LARTHECA_DOCKER_CONFIG_DIR` if necessary. It is an offline copy, not a synchronization mechanism: keep Docker stopped while using native mode, and back up both installations before switching back. Native and Docker data diverge after import. A native-state lock prevents concurrent launcher/importer operation; only remove a stale lock after confirming both processes have stopped. The import does not move media files or verify that each file still exists. Do not use this tool on PostgreSQL installations.
 
+### Native acceptance checks
+
+```sh
+make test-native-import
+LARTHECA_TEST_SDR_SAMPLE=/absolute/path/sdr-test.mkv make video-apple-test
+```
+
+The importer regression uses disposable SQLite fixtures and a stub Docker command, not the operator's data. The Apple test requires a 4–20 second, at least 480p, 8-bit SDR H.264 or HEVC clip. It first requests hardware decoder surfaces explicitly and downloads them to NV12, then exercises the production HLS command builder for both codecs and single/adaptive outputs without the production fallback. It checks decoding and rendition alignment; it does not establish zero-copy processing or perceptual quality.
+
 ## Configuration
 
 | Variable | Default | Used by |

@@ -1,4 +1,4 @@
-.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test
+.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test video-apple-test test-native-import
 
 all: check
 
@@ -65,3 +65,11 @@ video-hardware-test:
 
 video-dynamic-hdr-test:
 	cd stream-rust && cargo test dynamic_hdr_video_smoke -- --ignored --nocapture
+
+## Native Apple SDR decoding/encoding test (no software fallback).
+video-apple-test:
+	cd stream-rust && cargo test apple_video_matrix -- --ignored --nocapture
+
+## Offline importer regression test, with a stub Docker inspection command.
+test-native-import:
+	bash scripts/test-native-import.sh
