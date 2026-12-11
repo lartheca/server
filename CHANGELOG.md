@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- HEVC HLS can use VAAPI, QSV, NVENC or VideoToolbox after an independent HEVC encode probe. Unsupported accelerators fall back to libx265; HDR tone mapping remains software-only. Real-device and runtime failure recovery validation are pending.
+
 - Automatic playback now selects SDR H.264 HLS with tone mapping for HDR sources when native Direct Play is incompatible and the client supports HLS, H.264 and AAC. HDR video is never copied through Direct Stream.
 
 - Explicit software HEVC HLS output using fragmented MP4, with authenticated initialization and media segments. HDR input is tone-mapped to SDR for transcoding; native Direct Play remains unchanged. GPU HEVC, Dolby Vision and HDR10+ validation are pending.

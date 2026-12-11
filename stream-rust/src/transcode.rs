@@ -65,8 +65,13 @@ pub async fn start(
     if copy_video {
         command.args(["-c:v", "copy"]);
     } else {
-        command.args(["-c:v", if hevc { "libx265" } else { encoder.codec() }]);
-        if hevc { command.args(["-tag:v", "hvc1", "-x265-params", "pools=2:frame-threads=2"]); }
+        command.args(["-c:v", encoder.codec(hevc)]);
+        if hevc {
+            command.args(["-tag:v", "hvc1"]);
+            if encoder == crate::hardware::Encoder::Software {
+                command.args(["-x265-params", "pools=2:frame-threads=2"]);
+            }
+        }
         if encoder == crate::hardware::Encoder::Software { command.args(["-preset", "veryfast"]); }
         command
         .arg("-vf").arg(video_filter(encoder, height, tone_map))

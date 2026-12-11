@@ -24,6 +24,7 @@ pub struct Engine {
     endpoint: Endpoint,
     transcode_slots: Arc<Semaphore>,
     hardware: tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>,
+    hardware_hevc: tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>,
 }
 
 impl Engine {
@@ -34,6 +35,7 @@ impl Engine {
             endpoint,
             transcode_slots: Arc::new(Semaphore::new(1)),
             hardware: tokio::sync::OnceCell::new(),
+            hardware_hevc: tokio::sync::OnceCell::new(),
         }
     }
 }
@@ -126,10 +128,12 @@ impl EngineService for Engine {
                     }
                 }
                 let policy = std::env::var("LARTHECA_HARDWARE_ACCEL").unwrap_or_else(|_| "auto".into());
-                let encoder = if copy_video || hevc || tone_map || policy == "software" {
+                let encoder = if copy_video || tone_map || policy == "software" {
                     crate::hardware::Encoder::Software
                 } else {
-                    let available = self.hardware.get_or_init(crate::hardware::detect).await;
+                    // H.264 support does not imply HEVC support on the same GPU.
+                    let cache = if hevc { &self.hardware_hevc } else { &self.hardware };
+                    let available = cache.get_or_init(|| crate::hardware::detect(hevc)).await;
                     crate::hardware::select(available, &policy)
                 };
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path,
