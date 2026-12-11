@@ -73,6 +73,9 @@ func (s *Store) ListManagedLibraries(ctx context.Context, session DeviceSession,
 			if err := rows.Scan(&l.ID, &l.Name, &l.Universe, &l.Restricted, &l.MediaType, &l.Enabled, &path); err != nil {
 				return err
 			}
+			if l.Universe == "adult" && l.Restricted {
+				l.MediaType = "private"
+			}
 			if len(out) == 0 || out[len(out)-1].ID != l.ID {
 				l.Paths = make([]string, 0)
 				out = append(out, l)
@@ -95,10 +98,20 @@ func (s *Store) CreateManagedLibrary(ctx context.Context, session DeviceSession,
 // Restricted roots may be reserved by an administrator, but remain disabled
 // and receive no implicit grants until a dedicated access flow exists.
 func (s *Store) CreateManagedLibraryWithRestriction(ctx context.Context, session DeviceSession, unlock, name, kind string, paths []string, enabled, restricted bool, now time.Time) (ManagedLibrary, error) {
+	if kind == "private" {
+		restricted = true
+	}
 	if restricted && enabled {
 		return ManagedLibrary{}, ErrLibraryInvalid
 	}
 	l := ManagedLibrary{ID: NewID(), Name: name, Universe: LibraryUniverse(kind), MediaType: kind, Paths: paths, Enabled: enabled, Restricted: restricted}
+	// The existing database supports the adult universe but has a fixed media_type
+	// CHECK. Reserve a legacy subtype until private indexing is implemented.
+	storedKind := kind
+	if kind == "private" {
+		l.Universe = "adult"
+		storedKind = "legacy"
+	}
 	if l.Universe == "" || strings.TrimSpace(name) == "" || len(paths) < 1 || len(paths) > 16 {
 		return ManagedLibrary{}, ErrLibraryInvalid
 	}
@@ -152,7 +165,7 @@ func (s *Store) CreateManagedLibraryWithRestriction(ctx context.Context, session
 		if err != nil {
 			return err
 		}
-		res, err = tx.ExecContext(ctx, s.q("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) SELECT ?,?,?,?,?,? WHERE "+providerAdminGuard), append([]any{l.ID, l.Name, l.Universe, l.Restricted, l.MediaType, l.Enabled}, args...)...)
+		res, err = tx.ExecContext(ctx, s.q("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) SELECT ?,?,?,?,?,? WHERE "+providerAdminGuard), append([]any{l.ID, l.Name, l.Universe, l.Restricted, storedKind, l.Enabled}, args...)...)
 		if err != nil {
 			return err
 		}
