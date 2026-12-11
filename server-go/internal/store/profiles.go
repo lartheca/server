@@ -8,11 +8,11 @@ import (
 )
 
 type Profile struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	IsMain      bool   `json:"is_main"`
-	PINRequired bool   `json:"pin_required"`
-	MaxAge      *int   `json:"max_age"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	IsMain      bool    `json:"is_main"`
+	PINRequired bool    `json:"pin_required"`
+	MaxAge      *int    `json:"max_age"`
 	Avatar      *string `json:"avatar"`
 }
 
@@ -123,9 +123,15 @@ func (s *Store) UpdateProfileAvatar(ctx context.Context, session DeviceSession, 
 		      AND u.disabled_at IS NULL AND (u.expires_at IS NULL OR u.expires_at > ?)
 		  )
 	`), avatar, profileID, session.UserID, digest, session.ID, session.UserID, timeArg(now), true, timeArg(now), timeArg(now))
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	n, err := result.RowsAffected()
-	if err != nil { return err }
-	if n != 1 { return ErrSessionDenied }
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrSessionDenied
+	}
 	return nil
 }

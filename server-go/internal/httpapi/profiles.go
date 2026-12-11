@@ -6,9 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
-	"time"
 
 	"github.com/lartheca/server/server-go/internal/auth"
 	"github.com/lartheca/server/server-go/internal/store"
@@ -136,10 +136,10 @@ func (s *Server) createSecondaryProfile(w http.ResponseWriter, r *http.Request) 
 	}
 	defer release()
 	var in struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
 		Avatar string `json:"avatar"`
-		PIN string `json:"pin"`
-		MaxAge *int `json:"max_age"`
+		PIN    string `json:"pin"`
+		MaxAge *int   `json:"max_age"`
 	}
 	if !decodeAccess(w, r, &in) {
 		return
@@ -189,17 +189,23 @@ func (s *Server) createSecondaryProfile(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) updateSecondaryProfile(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.mainSession(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	release := s.accessPermit(w, r)
-	if release == nil { return }
+	if release == nil {
+		return
+	}
 	defer release()
 	var in struct {
-		Name string `json:"name"`
-		Avatar string `json:"avatar"`
-		PIN *string `json:"pin"`
+		Name   string          `json:"name"`
+		Avatar string          `json:"avatar"`
+		PIN    *string         `json:"pin"`
 		MaxAge json.RawMessage `json:"max_age"`
 	}
-	if !decodeAccess(w, r, &in) { return }
+	if !decodeAccess(w, r, &in) {
+		return
+	}
 	var maxAge *int
 	if len(in.MaxAge) == 0 || json.Unmarshal(in.MaxAge, &maxAge) != nil {
 		writeProblem(w, 400, "Invalid age restriction", "")
@@ -242,7 +248,9 @@ func (s *Server) updateSecondaryProfile(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) deleteSecondaryProfile(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.mainSession(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	err := s.store.DeleteSecondaryProfile(r.Context(), session, r.Header.Get("X-Lartheca-Profile-Unlock"), r.PathValue("profileId"), time.Now())
 	profileMutationResult(w, err)
 }

@@ -13,58 +13,77 @@ import (
 )
 
 type tmdbCredit struct {
-	Name string `json:"name"`
-	Character string `json:"character"`
-	Job string `json:"job"`
-	Department string `json:"department"`
+	Name        string `json:"name"`
+	Character   string `json:"character"`
+	Job         string `json:"job"`
+	Department  string `json:"department"`
 	ProfilePath string `json:"profile_path"`
 }
 
 type tmdbVideo struct {
-	Key string `json:"key"`
-	Site string `json:"site"`
-	Type string `json:"type"`
-	Official bool `json:"official"`
+	Key      string `json:"key"`
+	Site     string `json:"site"`
+	Type     string `json:"type"`
+	Official bool   `json:"official"`
 	Language string `json:"iso_639_1"`
 }
+
 var youtubeTrailerKey = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
 func selectTrailer(videos []tmdbVideo, language string) string {
 	best, score := "", -1
 	for _, v := range videos {
-		if v.Site != "YouTube" || v.Type != "Trailer" || !youtubeTrailerKey.MatchString(v.Key) { continue }
+		if v.Site != "YouTube" || v.Type != "Trailer" || !youtubeTrailerKey.MatchString(v.Key) {
+			continue
+		}
 		rank := 0
-		if v.Official { rank += 4 }
-		if v.Language == language { rank += 2 }
-		if v.Language == "en" { rank++ }
-		if rank > score { best, score = v.Key, rank }
+		if v.Official {
+			rank += 4
+		}
+		if v.Language == language {
+			rank += 2
+		}
+		if v.Language == "en" {
+			rank++
+		}
+		if rank > score {
+			best, score = v.Key, rank
+		}
 	}
 	return best
 }
 
 type tmdbDetails struct {
-	BackdropPath string `json:"backdrop_path"`
-	VoteAverage float64 `json:"vote_average"`
-	Videos struct { Results []tmdbVideo `json:"results"` } `json:"videos"`
+	BackdropPath string  `json:"backdrop_path"`
+	VoteAverage  float64 `json:"vote_average"`
+	Videos       struct {
+		Results []tmdbVideo `json:"results"`
+	} `json:"videos"`
 
-	ID int64 `json:"id"`
-	Adult *bool `json:"adult"`
-	Title string `json:"title"`
-	Name string `json:"name"`
-	OriginalTitle string `json:"original_title"`
-	OriginalName string `json:"original_name"`
-	Overview string `json:"overview"`
-	Tagline string `json:"tagline"`
-	Runtime int `json:"runtime"`
-	EpisodeRunTime []int `json:"episode_run_time"`
-	Genres []struct { Name string `json:"name"` } `json:"genres"`
-	Studios []struct { Name string `json:"name"` } `json:"production_companies"`
-	Collection *struct { Name string `json:"name"` } `json:"belongs_to_collection"`
+	ID             int64  `json:"id"`
+	Adult          *bool  `json:"adult"`
+	Title          string `json:"title"`
+	Name           string `json:"name"`
+	OriginalTitle  string `json:"original_title"`
+	OriginalName   string `json:"original_name"`
+	Overview       string `json:"overview"`
+	Tagline        string `json:"tagline"`
+	Runtime        int    `json:"runtime"`
+	EpisodeRunTime []int  `json:"episode_run_time"`
+	Genres         []struct {
+		Name string `json:"name"`
+	} `json:"genres"`
+	Studios []struct {
+		Name string `json:"name"`
+	} `json:"production_companies"`
+	Collection *struct {
+		Name string `json:"name"`
+	} `json:"belongs_to_collection"`
 	Credits struct {
 		Cast []tmdbCredit `json:"cast"`
 		Crew []tmdbCredit `json:"crew"`
 	} `json:"credits"`
-	Similar tmdbResult `json:"similar"`
+	Similar         tmdbResult `json:"similar"`
 	Recommendations tmdbResult `json:"recommendations"`
 }
 
@@ -212,10 +231,10 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 		"title": title, "original_title": original, "overview": details.Overview,
 		"tagline": details.Tagline, "runtime": runtime, "genres": genres, "studios": studios,
 		"backdrop_id": registerArtwork(details.BackdropPath, "w780", session.ID, unlock[0]),
-		"rating": details.VoteAverage, "trailer_key": selectTrailer(details.Videos.Results, r.URL.Query().Get("language")),
+		"rating":      details.VoteAverage, "trailer_key": selectTrailer(details.Videos.Results, r.URL.Query().Get("language")),
 		"can_request": s.acquisitionAllowed(r.Context(), session, unlock[0], kind),
-		"collection": collection, "cast": credits(details.Credits.Cast, 20, true),
-		"crew": credits(details.Credits.Crew, 30, false),
+		"collection":  collection, "cast": credits(details.Credits.Cast, 20, true),
+		"crew":    credits(details.Credits.Crew, 30, false),
 		"similar": related(details.Similar), "recommendations": related(details.Recommendations),
 	})
 }

@@ -40,12 +40,7 @@ jobs:
           go-version-file: server-go/go.mod
           cache-dependency-path: server-go/go.sum
       - name: gofmt
-        run: |
-          if [ -n "$(gofmt -l .)" ]; then
-            gofmt -l .
-            gofmt -d .
-            exit 1
-          fi
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test -race ./...
 

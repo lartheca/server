@@ -12,27 +12,27 @@ import (
 
 	"github.com/lartheca/server/server-go/internal/auth"
 	"github.com/lartheca/server/server-go/internal/engine"
-	"github.com/lartheca/server/server-go/internal/vault"
 	"github.com/lartheca/server/server-go/internal/store"
+	"github.com/lartheca/server/server-go/internal/vault"
 )
 
 // Version is set at build time with -ldflags.
 var Version = "dev"
 
 type Server struct {
-	engine    engine.Checker
-	log       *slog.Logger
-	store     *store.Store
-	limiter   *auth.Limiter
-	dummyHash string
-	vault     *vault.Vault
-	mediaRoot string
-	libraryMu sync.Mutex
+	engine        engine.Checker
+	log           *slog.Logger
+	store         *store.Store
+	limiter       *auth.Limiter
+	dummyHash     string
+	vault         *vault.Vault
+	mediaRoot     string
+	libraryMu     sync.Mutex
 	uploadEnabled bool
-	uploads map[string]*mediaUpload
+	uploads       map[string]*mediaUpload
 	uploadJournal string
-	playbackMu sync.Mutex
-	playbacks map[string]playbackGrant
+	playbackMu    sync.Mutex
+	playbacks     map[string]playbackGrant
 }
 
 func New(e engine.Checker, log *slog.Logger) *Server {

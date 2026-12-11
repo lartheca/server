@@ -15,19 +15,19 @@ import (
 
 	"github.com/lartheca/server/server-go/internal/config"
 	"github.com/lartheca/server/server-go/internal/engine"
-	"github.com/lartheca/server/server-go/internal/vault"
 	"github.com/lartheca/server/server-go/internal/httpapi"
+	"github.com/lartheca/server/server-go/internal/vault"
 )
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("proc", "api")
-	if len(os.Args)>1 {
-		if os.Args[1]!="library" {
+	if len(os.Args) > 1 {
+		if os.Args[1] != "library" {
 			log.Error("unknown command")
 			os.Exit(1)
 		}
-		if err:=libraryCommand(log,os.Args[2:]);err!=nil {
-			log.Error("library command failed","err",err)
+		if err := libraryCommand(log, os.Args[2:]); err != nil {
+			log.Error("library command failed", "err", err)
 			os.Exit(1)
 		}
 		return

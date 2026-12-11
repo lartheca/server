@@ -76,10 +76,10 @@ func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name string `json:"name"`
-		MediaType string `json:"media_type"`
-		Paths []string `json:"paths"`
-		Enabled *bool `json:"enabled"`
+		Name      string   `json:"name"`
+		MediaType string   `json:"media_type"`
+		Paths     []string `json:"paths"`
+		Enabled   *bool    `json:"enabled"`
 	}
 	if !decodeAccess(w, r, &in) {
 		return

@@ -14,13 +14,13 @@ var ErrLibraryNotFound = errors.New("store: library not found")
 var ErrLibraryInvalid = errors.New("store: invalid library configuration")
 
 type ManagedLibrary struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Universe     string   `json:"universe"`
-	Restricted   bool     `json:"is_restricted"`
-	MediaType    string   `json:"media_type"`
-	Paths        []string `json:"paths"`
-	Enabled      bool     `json:"enabled"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Universe   string   `json:"universe"`
+	Restricted bool     `json:"is_restricted"`
+	MediaType  string   `json:"media_type"`
+	Paths      []string `json:"paths"`
+	Enabled    bool     `json:"enabled"`
 }
 
 func LibraryUniverse(kind string) string {

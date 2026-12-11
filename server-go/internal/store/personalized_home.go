@@ -7,8 +7,8 @@ import (
 
 type HomeVideo struct {
 	CatalogItem
-	Position int64 `json:"position"`
-	Completed bool `json:"completed"`
+	Position    int64  `json:"position"`
+	Completed   bool   `json:"completed"`
 	SeriesTitle string `json:"series_title,omitempty"`
 }
 

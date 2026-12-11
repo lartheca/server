@@ -18,9 +18,9 @@ var providerHTTP = &http.Client{
 		return http.ErrUseLastResponse
 	},
 	Transport: &http.Transport{
-		MaxIdleConns: 4,
-		MaxConnsPerHost: 2,
-		IdleConnTimeout: 30 * time.Second,
+		MaxIdleConns:        4,
+		MaxConnsPerHost:     2,
+		IdleConnTimeout:     30 * time.Second,
 		TLSHandshakeTimeout: 5 * time.Second,
 	},
 }
