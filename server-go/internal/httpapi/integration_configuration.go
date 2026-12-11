@@ -30,7 +30,7 @@ type integrationInput struct {
 
 func knownIntegration(service string) bool {
 	switch service {
-	case "prowlarr", "sonarr", "radarr", "qbittorrent":
+	case "prowlarr", "sonarr", "radarr", "qbittorrent", "whisparr":
 		return true
 	}
 	return false
