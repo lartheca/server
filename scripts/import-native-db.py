@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-KNOWN = {"0001_init", "0002_access", "0003_appearance", "0004_appearance_assets", "0005_library_configuration"}
+KNOWN = {"0001_init", "0002_access", "0003_appearance", "0004_appearance_assets", "0005_library_configuration", "0006_profile_language"}
 
 
 def require_integrity(db):
