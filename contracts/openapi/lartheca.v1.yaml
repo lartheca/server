@@ -1927,7 +1927,7 @@ paths:
     get:
       tags: [media]
       operationId: getPersonalizedHome
-      summary: Get the unlocked profile's resume and recently added video shelves
+      summary: Get the unlocked profile's resume, recently added, favorites and watchlist video shelves
       parameters:
         - name: X-Lartheca-Profile-Unlock
           in: header
@@ -1943,12 +1943,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [resume, recent]
+                required: [resume, recent, favorites, watchlist]
                 properties:
                   resume:
                     type: array
                     items: { $ref: "#/components/schemas/HomeVideo" }
                   recent:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+                  favorites:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+                  watchlist:
                     type: array
                     items: { $ref: "#/components/schemas/HomeVideo" }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -2050,6 +2056,59 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MediaItemPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /media/{itemId}/flags:
+    get:
+      tags: [progress]
+      operationId: getMediaFlags
+      summary: Read personal favorite and watchlist flags for an authorized local movie or episode
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Saved personal flags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [favorite, watchlist]
+                properties:
+                  favorite: { type: boolean }
+                  watchlist: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [progress]
+      operationId: putMediaFlags
+      summary: Save favorite and watchlist flags for the unlocked profile
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favorite, watchlist]
+              properties:
+                favorite: { type: boolean }
+                watchlist: { type: boolean }
+      responses:
+        "204": { description: Saved }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
