@@ -793,6 +793,120 @@ mod tests {
         }
     }
 
+    // Real-device acceptance test. Deliberately run hls_command directly:
+    // the production fallback must not turn a failed GPU test into a pass.
+    #[tokio::test]
+    #[ignore = "requires a real GPU, compatible drivers and a short HDR sample"]
+    async fn hardware_video_matrix() {
+        use crate::hardware::Encoder;
+        let backend = std::env::var("LARTHECA_TEST_GPU_BACKEND").expect("set LARTHECA_TEST_GPU_BACKEND");
+        let encoder = match backend.as_str() {
+            "vaapi" => Encoder::Vaapi,
+            "qsv" => Encoder::Qsv,
+            "nvenc" => Encoder::Nvenc,
+            _ => panic!("test backend must be vaapi, qsv or nvenc"),
+        };
+        let input = PathBuf::from(std::env::var_os("LARTHECA_TEST_HDR_SAMPLE")
+            .expect("set LARTHECA_TEST_HDR_SAMPLE to a short HDR10 or HLG clip"));
+        let (info, hdr) = crate::probe::probe_with_hdr(Path::new("ffprobe"), &input).await.unwrap();
+        assert!((4_000..=20_000).contains(&info.duration_ms), "use a 4-20 second clip");
+        assert!(info.streams.iter().any(|s| s.kind == crate::pb::StreamKind::Video as i32 && s.height >= 480),
+            "sample must be at least 480p");
+        assert!(encoder.supports_tone_map(hdr), "sample HDR metadata is not compatible with {backend}: {hdr:?}");
+        let temp = tempfile::tempdir().unwrap();
+        for hevc in [false, true] {
+            for adaptive in [false, true] {
+                let codec = if hevc { "hevc" } else { "h264" };
+                let dir = temp.path().join(format!("{codec}-{adaptive}"));
+                tokio::fs::create_dir(&dir).await.unwrap();
+                let options = HlsOptions {
+                    height: 480,
+                    bitrate: 1_500_000,
+                    copy_video: false,
+                    encoder,
+                    hevc,
+                    adaptive,
+                    tone_map: true,
+                    gpu_tone_map: true,
+                    dynamic_tone_map: false,
+                    audio_stream_index: None,
+                    subtitle_stream_index: None,
+                    bitmap_subtitle_index: None,
+                    start_position_ms: 0,
+                };
+                let mut cmd = hls_command(&input, &dir, options);
+                cmd.stderr(Stdio::inherit());
+                let status = tokio::time::timeout(Duration::from_secs(90), cmd.status())
+                    .await.expect("GPU command timed out").unwrap();
+                assert!(status.success(), "{backend}: {codec}, adaptive={adaptive}");
+                assert!(publish_playlist_if_ready(&dir, options).await);
+                if adaptive {
+                    assert_eq!(adaptive_alignment(&dir, true).await, Alignment::Aligned);
+                }
+                let playlists: &[(&str, i32)] = if adaptive {
+                    &[("low.m3u8", 360), ("high.m3u8", 480)]
+                } else {
+                    &[("index.m3u8", 480)]
+                };
+                for (playlist, height) in playlists {
+                    let output = Command::new("ffprobe").kill_on_drop(true)
+                        .args(["-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=codec_name,height,color_space,color_transfer,color_primaries,color_range",
+                            "-of", "default=nw=1"])
+                        .arg(dir.join(playlist)).output().await.unwrap();
+                    assert!(output.status.success());
+                    let metadata = String::from_utf8_lossy(&output.stdout);
+                    for expected in [format!("codec_name={codec}"), format!("height={height}"),
+                        "color_space=bt709".into(), "color_transfer=bt709".into(),
+                        "color_primaries=bt709".into(), "color_range=tv".into()] {
+                        assert!(metadata.lines().any(|line| line == expected), "{backend}: {playlist}: {metadata}");
+                    }
+                    // Decode actual video, not just container headers.
+                    let status = Command::new("ffmpeg").kill_on_drop(true)
+                        .args(["-v", "error", "-i"]).arg(dir.join(playlist))
+                        .args(["-map", "0:v:0", "-an", "-f", "null", "-"])
+                        .status().await.unwrap();
+                    assert!(status.success(), "GPU output failed decoding: {playlist}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Vulkan/libplacebo and a real compatible HDR10+ or Dolby Vision 8 sample"]
+    async fn dynamic_hdr_video_smoke() {
+        let input = PathBuf::from(std::env::var_os("LARTHECA_TEST_HDR_SAMPLE")
+            .expect("set LARTHECA_TEST_HDR_SAMPLE"));
+        let (info, hdr) = crate::probe::probe_with_hdr(Path::new("ffprobe"), &input).await.unwrap();
+        assert!((1_000..=20_000).contains(&info.duration_ms), "use a short clip");
+        assert!(hdr.dynamic_candidate(), "sample must contain compatible dynamic HDR metadata: {hdr:?}");
+        let temp = tempfile::tempdir().unwrap();
+        let options = HlsOptions {
+            height: 480, bitrate: 1_500_000, copy_video: false,
+            encoder: crate::hardware::Encoder::Software, hevc: true, adaptive: false,
+            tone_map: true, gpu_tone_map: false, dynamic_tone_map: true,
+            audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None,
+            start_position_ms: 0,
+        };
+        let mut command = hls_command(&input, temp.path(), options);
+        command.stderr(Stdio::inherit());
+        assert!(tokio::time::timeout(Duration::from_secs(90), command.status()).await.unwrap().unwrap().success());
+        let output = Command::new("ffprobe").kill_on_drop(true)
+            .args(["-v", "error", "-select_streams", "v:0", "-show_entries",
+                "stream=codec_name,color_space,color_transfer,color_primaries,color_range", "-of", "default=nw=1"])
+            .arg(temp.path().join("index.m3u8")).output().await.unwrap();
+        assert!(output.status.success());
+        let metadata = String::from_utf8_lossy(&output.stdout);
+        for expected in ["codec_name=hevc", "color_space=bt709", "color_transfer=bt709", "color_primaries=bt709", "color_range=tv"] {
+            assert!(metadata.lines().any(|line| line == expected), "{metadata}");
+        }
+        // This verifies delivery and signaling, not artistic color accuracy.
+        let status = Command::new("ffmpeg").kill_on_drop(true)
+            .args(["-v","error","-i"]).arg(temp.path().join("index.m3u8"))
+            .args(["-map","0:v:0","-an","-f","null","-"]).status().await.unwrap();
+        assert!(status.success());
+    }
+
     #[test]
     fn command_uses_playable_video_and_codec_specific_options() {
         for encoder in [crate::hardware::Encoder::Software, crate::hardware::Encoder::Nvenc] {

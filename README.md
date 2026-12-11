@@ -102,3 +102,17 @@ Adaptive H.264 and HEVC can also try VAAPI, QSV or NVENC by setting `LARTHECA_HA
 ### Dynamic HDR policy
 
 FFprobe checks stream metadata and a bounded initial frame sample for Dolby Vision and HDR10+; absence in the sample is not proof of absence throughout the film. HLS conversion of detected Dolby Vision requires a known compatible base (profile 7/CCID 6 PQ, profile 8/CCID 1 PQ or 4 HLG). Profile 5 and unknown/incompatible profiles are rejected for transcoding rather than incorrectly interpreted as HDR10. Explicit Direct Play continues to deliver original bytes; automatic playback still uses the generic HDR capability until per-format negotiation is added. `LARTHECA_DYNAMIC_HDR_TONE_MAPPING=true` optionally tries the Vulkan/libplacebo filter for HDR10+ or compatible Dolby Vision profile 8 with software encoding, falling back to static SDR conversion before publication. Dolby Vision enhancement layers, dynamic metadata fidelity, profile 5 decoding and real-device validation are not implemented/verified. No new runtime packages are installed by this change; the operator needs a compatible FFmpeg/libplacebo and Vulkan driver.
+
+
+### Video acceptance checks
+
+Run `make fmt`, `make check` and `make proto` as appropriate before merging. For hardware acceptance, mount a real 4–20 second HDR sample (at least 480p, absolute path; PQ with mastering data for VAAPI/QSV), expose the GPU and use the exact deployed FFmpeg/driver versions:
+
+```sh
+LARTHECA_TEST_GPU_BACKEND=vaapi LARTHECA_TEST_HDR_SAMPLE=/media/hdr-test.mkv make video-hardware-test
+LARTHECA_TEST_GPU_BACKEND=qsv LARTHECA_TEST_HDR_SAMPLE=/media/hdr-test.mkv make video-hardware-test
+LARTHECA_TEST_GPU_BACKEND=nvenc LARTHECA_TEST_HDR_SAMPLE=/media/hdr-test.mkv make video-hardware-test
+LARTHECA_TEST_HDR_SAMPLE=/media/dynamic-hdr-test.mkv make video-dynamic-hdr-test
+```
+
+The ignored tests exercise the production FFmpeg command builder directly, without fallback: two codecs, single/adaptive outputs, decodable output, aligned rendition durations and BT.709 signaling. The dynamic HDR test requires Vulkan/libplacebo plus a detected compatible sample. These checks do not prove perceptual accuracy, per-frame dynamic metadata fidelity, client-side switching or long-session stability; evaluate those separately with representative media and actual clients.

@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Opt-in real-device video acceptance tests and Make targets exercise the production hardware command builder without fallback for VAAPI, QSV and NVENC, including H.264/HEVC, single/adaptive delivery, decoded output and SDR signaling. A separate Vulkan/libplacebo dynamic HDR smoke test is available; real device execution is required.
+
 - HDR inspection checks Dolby Vision profile/base-layer compatibility and samples frame metadata for HDR10+. HLS rejects detected incompatible Dolby Vision rather than applying a generic HDR10 transform; compatible bases can use static SDR conversion. Optional Vulkan/libplacebo conversion for compatible profile 8 and HDR10+ has pre-publication static fallback; dynamic metadata fidelity is not validated. CPU SDR conversion removes inherited frame side data.
 
 - Embedded PGS and VobSub bitmap subtitles can be explicitly burned into SDR single-rendition H.264 or HEVC HLS (`subtitle_mode=burn`). The video is composited before encoding; no WebVTT path is returned. HDR, adaptive and nonzero-offset bitmap compositing remain unsupported. Added a synthetic PGS pixel-level regression test.

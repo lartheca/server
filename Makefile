@@ -1,4 +1,4 @@
-.PHONY: all check test go-test rust-test fmt run-engine run-api image proto
+.PHONY: all check test go-test rust-test fmt run-engine run-api image proto video-hardware-test video-dynamic-hdr-test
 
 all: check
 
@@ -50,3 +50,10 @@ proto:
 	  --go_out=server-go --go_opt=module=github.com/lartheca/server/server-go \
 	  --go-grpc_out=server-go --go-grpc_opt=module=github.com/lartheca/server/server-go \
 	  contracts/protobuf/lartheca/engine/v1/engine.proto
+
+## Real GPU acceptance tests. Require explicit sample and backend; no fallback.
+video-hardware-test:
+	cd stream-rust && cargo test hardware_video_matrix -- --ignored --nocapture
+
+video-dynamic-hdr-test:
+	cd stream-rust && cargo test dynamic_hdr_video_smoke -- --ignored --nocapture
