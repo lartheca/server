@@ -14,6 +14,7 @@ import (
 	"github.com/lartheca/server/server-go/internal/auth"
 	"github.com/lartheca/server/server-go/internal/engine"
 	"github.com/lartheca/server/server-go/internal/store"
+	"github.com/lartheca/server/server-go/internal/vault"
 )
 
 func TestBootstrapProfileAdminHTTP(t *testing.T) {
@@ -82,6 +83,49 @@ func TestBootstrapProfileAdminHTTP(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &unlock); err != nil || unlock.Token == "" {
 		t.Fatal("missing unlock")
+	}
+	// Integration settings must stay behind the unlocked administrator guard.
+	t.Setenv("LARTHECA_PROWLARR_URL", "")
+	t.Setenv("LARTHECA_PROWLARR_API_KEY", "")
+	v, err := vault.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.EnableVault(v)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/system/status" || r.Header.Get("X-Api-Key") != "integration-test-key" {
+			w.WriteHeader(401)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "2.0"})
+	}))
+	defer upstream.Close()
+	integration := "/admin/integrations/prowlarr"
+	payload, err := json.Marshal(map[string]string{"url": upstream.URL, "credential": "integration-test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPut, integration+"/configuration", node, string(payload), session.Token, "", 403)
+	call(http.MethodPost, integration+"/test", other, string(payload), session.Token, unlock.Token, 401)
+	call(http.MethodPost, integration+"/test", node, string(payload), session.Token, unlock.Token, 204)
+	rec = call(http.MethodGet, integration+"/configuration", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"configured":false`) {
+		t.Fatal("connection test persisted configuration")
+	}
+	call(http.MethodPut, integration+"/configuration", node, string(payload), session.Token, unlock.Token, 204)
+	rec = call(http.MethodGet, integration+"/configuration", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"configured":true`) || strings.Contains(rec.Body.String(), "integration-test-key") {
+		t.Fatal("configuration missing or credential disclosed")
+	}
+	rec = call(http.MethodGet, integration+"/status", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"connected":true`) {
+		t.Fatal("saved integration did not connect")
+	}
+	call(http.MethodDelete, integration+"/configuration", node, "", session.Token, "", 403)
+	call(http.MethodDelete, integration+"/configuration", node, "", session.Token, unlock.Token, 204)
+	rec = call(http.MethodGet, integration+"/status", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"configured":false`) {
+		t.Fatal("removed integration still configured")
 	}
 	call(http.MethodGet, "/devices", other, "", session.Token, unlock.Token, 401)
 	call(http.MethodPost, "/devices/request", other, `{"name":"TV","platform":"tvos"}`, "", "", 200)
