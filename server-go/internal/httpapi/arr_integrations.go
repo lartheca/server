@@ -401,9 +401,22 @@ func (s *Server) requestAcquisition(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, 503, "Preferred audio language unavailable", "")
 			return
 		}
-		cfg, err = cfg.resolveAcquisitionDefaults(ctx, paths, s.mediaRoot)
+		cfg, err = cfg.resolveAcquisitionDefaults(ctx, paths, s.mediaRoot, func() bool {
+			return s.acquisitionAllowed(ctx, session, unlock, kind)
+		})
 		if err != nil {
-			writeProblem(w, 409, "No unambiguous root folder or compatible quality and language profile in the acquisition service", "")
+			switch {
+			case errors.Is(err, errAcquisitionRoot):
+				writeProblem(w, 409, "Acquisition root mismatch", "")
+			case errors.Is(err, errAcquisitionProfile):
+				writeProblem(w, 409, "Acquisition profile unavailable", "")
+			case errors.Is(err, errAcquisitionProfileCreation):
+				writeProblem(w, 409, "Acquisition profile creation unconfirmed", "")
+			case errors.Is(err, errAcquisitionAuthorization):
+				writeProblem(w, 403, "Acquisition authorization changed", "")
+			default:
+				writeProblem(w, 503, "Acquisition configuration unavailable", "")
+			}
 			return
 		}
 	}
