@@ -150,7 +150,7 @@ async fn hls_asset(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    if asset != "index.m3u8" && !crate::transcode::valid_segment(&asset) {
+    if asset != "index.m3u8" && asset != "init.mp4" && !crate::transcode::valid_segment(&asset) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Some(token) = token_from(&headers, q) else {
@@ -186,7 +186,13 @@ async fn hls_asset(
         }
         let mut playlist = String::new();
         for line in raw.lines() {
-            if line.starts_with('#') || line.is_empty() {
+            if line == "#EXT-X-MAP:URI=\"init.mp4\"" {
+                playlist.push_str("#EXT-X-MAP:URI=\"init.mp4?token=");
+                playlist.push_str(&token);
+                playlist.push('"');
+            } else if line.starts_with("#EXT-X-MAP:") || line.starts_with("#EXT-X-KEY:") {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            } else if line.starts_with('#') || line.is_empty() {
                 playlist.push_str(line);
             } else if crate::transcode::valid_segment(line) {
                 playlist.push_str(line);
@@ -211,7 +217,7 @@ async fn hls_asset(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     Response::builder()
-        .header(header::CONTENT_TYPE, "video/mp2t")
+        .header(header::CONTENT_TYPE, if asset.ends_with(".ts") { "video/mp2t" } else { "video/mp4" })
         .header(header::CACHE_CONTROL, "private, no-store")
         .header(header::CONTENT_LENGTH, meta.len())
         .body(if method == Method::HEAD { Body::empty() } else { Body::from_stream(ReaderStream::new(file)) })
