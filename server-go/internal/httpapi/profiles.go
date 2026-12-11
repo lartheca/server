@@ -299,3 +299,22 @@ func (s *Server) profileLanguage(w http.ResponseWriter, r *http.Request) {
 	}
 	profileMutationResult(w, s.store.SetProfileLanguage(r.Context(), session, unlock, *in.Language, time.Now()))
 }
+
+func (s *Server) profileUnlockStatus(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.currentSession(w, r)
+	if !ok {
+		return
+	}
+	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
+	if r.Method == http.MethodGet {
+		_, err := s.store.ProfileLanguage(r.Context(), session, unlock, time.Now())
+		profileMutationResult(w, err)
+		return
+	}
+	expires, err := s.store.RenewProfileUnlock(r.Context(), session, unlock, time.Now())
+	if err != nil {
+		profileMutationResult(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"expires_at": expires})
+}
