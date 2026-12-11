@@ -167,6 +167,13 @@ async fn hls_asset(
     }
     // A hardware attempt may be replaced before publication. Keep every
     // asset private until a playlist has been produced by the chosen encoder.
+    if job.is_ended() {
+        return Response::builder()
+            .status(StatusCode::GONE)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::empty())
+            .unwrap();
+    }
     if !job.is_ready() {
         return Response::builder()
             .status(StatusCode::SERVICE_UNAVAILABLE)

@@ -12,11 +12,16 @@ pub struct HlsJob {
     pub dir: PathBuf,
     stop: watch::Sender<bool>,
     ready: Arc<AtomicBool>,
+    ended: Arc<AtomicBool>,
 }
 
 impl HlsJob {
     pub fn is_ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
+    }
+
+    pub fn is_ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
     }
 }
 
@@ -90,6 +95,8 @@ pub async fn start(
     let input = input.to_path_buf();
     let ready = Arc::new(AtomicBool::new(false));
     let published = Arc::clone(&ready);
+    let ended = Arc::new(AtomicBool::new(false));
+    let terminated = Arc::clone(&ended);
     tokio::spawn(async move {
         let mut active_options = options;
         let _permit = permit;
@@ -105,7 +112,16 @@ pub async fn start(
                 result = child.wait() => {
                     match result {
                         Ok(status) if status.success() => {
-                            if publish_playlist_if_ready(&work_dir, active_options).await {
+                            // A short job can finish between cache checks.
+                            // Validate its final footprint before retaining it.
+                            if !within_cache_budget(&work_dir, limit).await {
+                                tracing::warn!("HLS final cache budget exceeded or unreadable");
+                                break;
+                            }
+                            if published.load(Ordering::Acquire) || publish_playlist_if_ready(&work_dir, active_options).await {
+                                if !within_cache_budget(&work_dir, limit).await {
+                                    break;
+                                }
                                 published.store(true, Ordering::Release);
                                 tokio::select! {
                                     _ = stopped.changed() => {},
@@ -134,16 +150,8 @@ pub async fn start(
                     }
                 }
                 _ = tick.tick() => {
-                    let mut total = 0u64;
-                    if let Ok(mut entries) = tokio::fs::read_dir(&work_dir).await {
-                        while let Ok(Some(entry)) = entries.next_entry().await {
-                            if let Ok(meta) = entry.metadata().await {
-                                total = total.saturating_add(meta.len());
-                            }
-                        }
-                    }
-                    if total > limit {
-                        tracing::warn!("HLS cache budget exceeded");
+                    if !within_cache_budget(&work_dir, limit).await {
+                        tracing::warn!("HLS cache budget exceeded or unreadable");
                         break;
                     }
                     if !published.load(Ordering::Acquire) && publish_playlist_if_ready(&work_dir, active_options).await {
@@ -152,11 +160,38 @@ pub async fn start(
                 }
             }
         }
+        terminated.store(true, Ordering::Release);
         let _ = child.kill().await;
         let _ = child.wait().await;
         let _ = tokio::fs::remove_dir_all(&work_dir).await;
     });
-    Ok(Arc::new(HlsJob { dir, stop, ready }))
+    Ok(Arc::new(HlsJob { dir, stop, ready, ended }))
+}
+
+async fn within_cache_budget(dir: &Path, limit: u64) -> bool {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return false;
+    };
+    let mut total = 0u64;
+    loop {
+        match entries.next_entry().await {
+            Ok(Some(entry)) => {
+                match tokio::fs::symlink_metadata(entry.path()).await {
+                    Ok(meta) if meta.is_file() => {
+                        total = total.saturating_add(meta.len());
+                        if total > limit {
+                            return false;
+                        }
+                    }
+                    // FFmpeg atomically renames temporary files.
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => return false,
+                }
+            }
+            Ok(None) => return true,
+            Err(_) => return false,
+        }
+    }
 }
 
 fn can_retry_in_software(options: HlsOptions, published: bool) -> bool {
@@ -359,6 +394,20 @@ pub fn valid_segment(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn cache_budget_counts_both_variants_and_subtitles() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        tokio::fs::write(dir.join("low-seg-000001.ts"), [0; 20]).await.unwrap();
+        tokio::fs::write(dir.join("high-seg-000001.ts"), [0; 30]).await.unwrap();
+        tokio::fs::write(dir.join("subtitles.vtt"), [0; 10]).await.unwrap();
+        assert!(within_cache_budget(dir, 60).await);
+        assert!(!within_cache_budget(dir, 59).await);
+        assert!(!within_cache_budget(&dir.join("missing"), 60).await);
+        tokio::fs::create_dir(dir.join("unexpected")).await.unwrap();
+        assert!(!within_cache_budget(dir, 1000).await);
+    }
+
     #[tokio::test]
     async fn fallback_discards_partial_output_before_publication() {
         let options = HlsOptions {

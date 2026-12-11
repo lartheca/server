@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- HLS checks the combined cache footprint again on process completion, fails closed when the cache cannot be inspected, and reports a terminal job as HTTP 410 instead of indefinitely asking clients to retry. The single session slot remains reserved until cleanup to bound retained output.
+
 - Opt-in adaptive H.264 HLS: two software MPEG-TS renditions with aligned keyframes, a master playlist and authenticated variant playlists/segments. The renditions share one process and cache budget; hardware/HEVC adaptive encoding and measured peak bandwidth remain pending.
 
 - Device-bound GET/PUT video progress endpoints persist position and completion per unlocked profile in the existing profile_progress table. Movie and episode access is checked in the same SQL statement; absent progress reads as zero and incomplete. Clients can use the saved position when starting a new HLS session.
