@@ -27,6 +27,8 @@ type arrConfig struct {
 	username       string
 	client         *http.Client
 	enableRequests bool
+	automatic      bool
+	maxResolution  int
 }
 
 var errArrConfig = errors.New("integration not configured")
@@ -62,7 +64,7 @@ func configuredArr(service string) (arrConfig, error) {
 
 func (cfg arrConfig) canRequest() bool {
 	return cfg.enableRequests &&
-		(cfg.service == "radarr" || cfg.service == "sonarr") && cfg.root != "" && cfg.quality > 0
+		(cfg.service == "radarr" || cfg.service == "sonarr") && (cfg.automatic || (cfg.root != "" && cfg.quality > 0))
 }
 
 func (cfg arrConfig) api(ctx context.Context, method, path string, query url.Values, body any, out any) error {
@@ -365,6 +367,13 @@ func (s *Server) requestAcquisition(w http.ResponseWriter, r *http.Request) {
 	if !ok || strings.TrimSpace(title) == "" || len(title) > 2048 {
 		writeProblem(w, 422, "Invalid acquisition identity", "")
 		return
+	}
+	if cfg.automatic {
+		cfg, err = cfg.resolveAcquisitionDefaults(ctx)
+		if err != nil {
+			writeProblem(w, 409, "No unambiguous root folder or compatible quality profile in the acquisition service", "")
+			return
+		}
 	}
 	// Explicit operator-defined destination/profile. Never trust a path or
 	// profile returned by lookup, or overwrite an existing managed title.
