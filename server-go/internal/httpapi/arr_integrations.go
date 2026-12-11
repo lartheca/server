@@ -19,13 +19,14 @@ import (
 
 // Acquisition uses either operator environment settings or encrypted administrator configuration.
 type arrConfig struct {
-	service  string
-	base     *url.URL
-	key      string
-	root     string
-	quality  int
-	username string
-	client   *http.Client
+	service        string
+	base           *url.URL
+	key            string
+	root           string
+	quality        int
+	username       string
+	client         *http.Client
+	enableRequests bool
 }
 
 var errArrConfig = errors.New("integration not configured")
@@ -60,7 +61,7 @@ func configuredArr(service string) (arrConfig, error) {
 }
 
 func (cfg arrConfig) canRequest() bool {
-	return os.Getenv("LARTHECA_ACQUISITIONS_ENABLED") == "true" &&
+	return (cfg.enableRequests || os.Getenv("LARTHECA_ACQUISITIONS_ENABLED") == "true") &&
 		(cfg.service == "radarr" || cfg.service == "sonarr") && cfg.root != "" && cfg.quality > 0
 }
 
@@ -177,6 +178,9 @@ func acquisitionService(kind string) string {
 func (s *Server) acquisitionAllowed(ctx context.Context, session store.DeviceSession, unlock, kind string) bool {
 	cfg, err := s.integrationConfig(ctx, session, unlock, acquisitionService(kind))
 	if err != nil || !cfg.canRequest() {
+		return false
+	}
+	if !s.discoveryLibraryAvailable(ctx, session, unlock, kind) {
 		return false
 	}
 	ready, err := s.store.ProviderCredentialStatus(ctx, session, unlock, "tmdb", time.Now())
