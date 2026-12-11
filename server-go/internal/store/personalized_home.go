@@ -66,7 +66,11 @@ func (s *Store) GetPersonalizedHome(ctx context.Context, session DeviceSession, 
 			if shelf == "watchlist" {
 				column = "watchlist"
 			}
-			query += " AND flags." + column + "=? ORDER BY flags.updated_at DESC, i.id DESC LIMIT ?"
+			match := "CAST(json_extract(i.external_ids,'$.tmdb') AS TEXT)=CAST(saved.tmdb_id AS TEXT)"
+			if s.dialect == Postgres {
+				match = "(i.external_ids->>'tmdb')=CAST(saved.tmdb_id AS TEXT)"
+			}
+			query += " AND flags." + column + "=? AND NOT EXISTS (SELECT 1 FROM profile_saved_movies saved WHERE saved.profile_id=selected.profile_id AND i.kind='movie' AND " + match + ") ORDER BY flags.updated_at DESC, i.id DESC LIMIT ?"
 			params = append(params, true, limit)
 		} else {
 			query += " ORDER BY i.added_at DESC, i.id DESC LIMIT ?"
