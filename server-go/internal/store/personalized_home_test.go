@@ -1,0 +1,95 @@
+package store
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPersonalizedHomeVisibilityAndProgress(t *testing.T) {
+	forEachDB(t, func(t *testing.T, s *Store) {
+		ctx := context.Background()
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		exec := func(q string, args ...any) {
+			t.Helper()
+			if _, err := s.db.ExecContext(ctx, s.q(q), args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		account, main, err := s.CreateAccount(ctx, "home@example.test", "Owner", "hash", "Main", "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		node := strings.Repeat("a", 64)
+		device, err := s.RequestDevice(ctx, node, "Mac", "macos")
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("UPDATE devices SET status=?,approved_at=?,locked_user_id=? WHERE id=?", "approved", timeArg(now), account.ID, device.ID)
+		session, _, err := s.IssueDeviceSession(ctx, node, account.ID, now, now.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock, _, err := s.IssueProfileUnlock(ctx, session, main, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := NewID()
+		exec("INSERT INTO profiles(id,user_id,name) VALUES (?,?,?)", second, account.ID, "Other")
+		other, _, err := s.IssueProfileUnlock(ctx, session, second, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lib, hiddenLib := NewID(), NewID()
+		exec("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) VALUES (?,?,?,?,?,?)", lib, "Films", "video", false, "movies", true)
+		exec("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) VALUES (?,?,?,?,?,?)", hiddenLib, "Hidden", "video", true, "movies", true)
+		for _, id := range []string{lib, hiddenLib} {
+			exec("INSERT INTO library_grants(user_id,library_id,can_play) VALUES (?,?,?)", account.ID, id, true)
+		}
+		add := func(library, title string, added time.Time, missing bool) string {
+			t.Helper()
+			id := NewID()
+			exec("INSERT INTO media_items(id,library_id,kind,title,sort_title,added_at) VALUES (?,?,?,?,?,?)", id, library, "movie", title, title, timeArg(added))
+			var missingSince any
+			if missing {
+				missingSince = timeArg(now)
+			}
+			exec("INSERT INTO media_files(id,media_item_id,path,size_bytes,mtime,missing_since) VALUES (?,?,?,?,?,?)", NewID(), id, "/media/"+id+".mkv", 1024, timeArg(now), missingSince)
+			return id
+		}
+		started := add(lib, "Started", now.Add(-time.Hour), false)
+		finished := add(lib, "Finished", now, false)
+		add(lib, "Missing", now, true)
+		add(hiddenLib, "Private", now, false)
+		if err := s.PutVideoProgress(ctx, session, unlock, started, VideoProgress{Position: 12000}, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutVideoProgress(ctx, session, unlock, finished, VideoProgress{Position: 60000, Completed: true}, now); err != nil {
+			t.Fatal(err)
+		}
+		home, err := s.GetPersonalizedHome(ctx, session, unlock, 12, now)
+		if err != nil || len(home.Resume) != 1 || home.Resume[0].ID != started || home.Resume[0].Position != 12000 {
+			t.Fatalf("resume %+v, %v", home.Resume, err)
+		}
+		if len(home.Recent) != 2 || home.Recent[0].ID != finished || home.Recent[1].ID != started {
+			t.Fatalf("recent %+v", home.Recent)
+		}
+		home, err = s.GetPersonalizedHome(ctx, session, other, 12, now)
+		if err != nil || len(home.Resume) != 0 || len(home.Recent) != 2 || home.Recent[0].Position != 0 {
+			t.Fatalf("profile isolation %+v, %v", home, err)
+		}
+		home, err = s.GetPersonalizedHome(ctx, session, unlock, 1, now)
+		if err != nil || len(home.Recent) != 1 || home.Recent[0].ID != finished {
+			t.Fatalf("shelf limit %+v, %v", home, err)
+		}
+		exec("UPDATE library_grants SET can_play=? WHERE user_id=? AND library_id=?", false, account.ID, lib)
+		home, err = s.GetPersonalizedHome(ctx, session, unlock, 12, now)
+		if err != nil || len(home.Resume) != 0 || len(home.Recent) != 0 {
+			t.Fatalf("revoked grant %+v, %v", home, err)
+		}
+		if _, err := s.GetPersonalizedHome(ctx, session, unlock, 12, now.Add(16*time.Minute)); err == nil {
+			t.Fatal("expired unlock accepted")
+		}
+	})
+}
