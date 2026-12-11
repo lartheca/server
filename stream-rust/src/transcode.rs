@@ -41,6 +41,7 @@ pub struct HlsOptions {
     pub adaptive: bool,
     pub tone_map: bool,
     pub gpu_tone_map: bool,
+    pub dynamic_tone_map: bool,
     pub audio_stream_index: Option<i32>,
     pub subtitle_stream_index: Option<i32>,
     pub bitmap_subtitle_index: Option<i32>,
@@ -54,6 +55,9 @@ pub async fn start(
 ) -> anyhow::Result<Arc<HlsJob>> {
     let HlsOptions { height, bitrate, copy_video, .. } = options;
     let permit = slots.try_acquire_owned()?;
+    if options.dynamic_tone_map && (!options.tone_map || options.gpu_tone_map || copy_video || options.encoder != crate::hardware::Encoder::Software) {
+        anyhow::bail!("unsupported dynamic HDR options");
+    }
     if options.bitmap_subtitle_index.is_some() && (copy_video || options.adaptive || options.tone_map || options.start_position_ms != 0 || options.subtitle_stream_index.is_some()) {
         anyhow::bail!("unsupported bitmap subtitle options");
     }
@@ -206,11 +210,14 @@ async fn within_cache_budget(dir: &Path, limit: u64) -> bool {
 }
 
 fn can_retry_in_software(options: HlsOptions, published: bool) -> bool {
-    !published && !options.copy_video && options.encoder != crate::hardware::Encoder::Software
+    !published && !options.copy_video && (options.dynamic_tone_map || options.encoder != crate::hardware::Encoder::Software)
 }
 
 fn fallback_options(mut options: HlsOptions) -> HlsOptions {
-    if options.gpu_tone_map {
+    if options.dynamic_tone_map {
+        // Service allows this path only with a known compatible base layer.
+        options.dynamic_tone_map = false;
+    } else if options.gpu_tone_map {
         // Keep hardware encoding if only the HDR filter failed.
         options.gpu_tone_map = false;
     } else {
@@ -362,7 +369,7 @@ fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
     if options.adaptive {
         return adaptive_command(input, dir, options);
     }
-    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map, gpu_tone_map, audio_stream_index, start_position_ms, bitmap_subtitle_index, .. } = options;
+    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map, audio_stream_index, start_position_ms, bitmap_subtitle_index, .. } = options;
     let mut command = Command::new("ffmpeg");
     command
         .kill_on_drop(true)
@@ -370,7 +377,7 @@ fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
-    if !copy_video { encoder.init_pipeline(&mut command, gpu_tone_map); }
+    if !copy_video { init_pipeline(&mut command, options); }
     let audio_map = audio_stream_index.map_or_else(|| "0:a:0?".to_string(), |index| format!("0:{index}"));
     if start_position_ms > 0 {
         // FFmpeg input seeking is accurate when decoding and re-encoding.
@@ -400,7 +407,7 @@ fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
         }
         if encoder == crate::hardware::Encoder::Software { command.args(["-preset", "veryfast"]); }
         if bitmap_subtitle_index.is_none() {
-            command.arg("-vf").arg(pipeline_filter(encoder, height, tone_map, gpu_tone_map));
+            command.arg("-vf").arg(output_filter(options, height));
         }
         command.arg("-b:v").arg(bitrate.to_string())
         .arg("-maxrate").arg(bitrate.to_string())
@@ -435,7 +442,7 @@ fn adaptive_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
     let mut command = Command::new("ffmpeg");
     command.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
-    options.encoder.init_pipeline(&mut command, options.gpu_tone_map);
+    init_pipeline(&mut command, options);
     if options.start_position_ms > 0 {
         command.arg("-ss").arg(format!("{}.{:03}", options.start_position_ms / 1000, options.start_position_ms % 1000));
     }
@@ -446,7 +453,7 @@ fn adaptive_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
     for (name, height, bitrate) in [("low", 360, low_bitrate(options)), ("high", options.height, options.bitrate)] {
         command.args(["-map", "0:V:0", "-map"]).arg(&audio_map)
             .args(["-sn", "-dn", "-map_metadata", "-1", "-c:v", options.encoder.codec(options.hevc), "-vf"])
-            .arg(pipeline_filter(options.encoder, height, options.tone_map, options.gpu_tone_map))
+            .arg(output_filter(options, height))
             .arg("-b:v").arg(bitrate.to_string())
             .arg("-maxrate").arg(bitrate.to_string())
             .arg("-bufsize").arg((bitrate * 2).to_string())
@@ -583,6 +590,21 @@ fn cache_limit() -> anyhow::Result<u64> {
     Ok(gib << 30)
 }
 
+fn init_pipeline(command: &mut Command, options: HlsOptions) {
+    if options.dynamic_tone_map {
+        command.args(["-init_hw_device", "vulkan=tm", "-filter_hw_device", "tm"]);
+    } else {
+        options.encoder.init_pipeline(command, options.gpu_tone_map);
+    }
+}
+
+fn output_filter(options: HlsOptions, height: i32) -> String {
+    if options.dynamic_tone_map {
+        return format!("format=yuv420p10le,hwupload,libplacebo=format=yuv420p:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:apply_dolbyvision=1:tonemapping=auto:peak_detect=1,hwdownload,format=yuv420p,sidedata=mode=delete,scale=-2:min(ih\\,{height})");
+    }
+    pipeline_filter(options.encoder, height, options.tone_map, options.gpu_tone_map)
+}
+
 fn pipeline_filter(encoder: crate::hardware::Encoder, height: i32, tone_map: bool, gpu_tone_map: bool) -> String {
     if tone_map && gpu_tone_map {
         let scale = format!("scale=-2:min(ih\\,{height})");
@@ -598,7 +620,7 @@ fn video_filter(encoder: crate::hardware::Encoder, height: i32, tone_map: bool) 
     if tone_map {
         // Tone mapping stays on the CPU; the encoder chooses the final
         // pixel format and uploads SDR frames when required.
-        encoder.filter(&format!("zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,tonemap=tonemap=hable:desat=2,zscale=transfer=bt709:matrix=bt709:range=limited,{scale}"))
+        encoder.filter(&format!("zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,tonemap=tonemap=hable:desat=2,zscale=transfer=bt709:matrix=bt709:range=limited,sidedata=mode=delete,{scale}"))
     } else {
         encoder.filter(&scale)
     }
@@ -650,7 +672,7 @@ mod tests {
     async fn fallback_discards_partial_output_before_publication() {
         let options = HlsOptions {
             height: 360, bitrate: 800_000, copy_video: false,
-            encoder: crate::hardware::Encoder::Nvenc, hevc: true, adaptive: false, tone_map: false, gpu_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
+            encoder: crate::hardware::Encoder::Nvenc, hevc: true, adaptive: false, tone_map: false, gpu_tone_map: false, dynamic_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
         };
         assert!(can_retry_in_software(options, false));
         assert!(!can_retry_in_software(options, true));
@@ -674,12 +696,32 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_hdr_pipeline_can_fall_back_to_static_software() {
+        let options = HlsOptions {
+            height: 720, bitrate: 3_000_000, copy_video: false,
+            encoder: crate::hardware::Encoder::Software, hevc: true, adaptive: false,
+            tone_map: true, gpu_tone_map: false, dynamic_tone_map: true,
+            audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
+        };
+        let graph = output_filter(options, 720);
+        assert!(graph.contains("libplacebo=") && graph.contains("apply_dolbyvision=1"));
+        assert!(graph.contains("hwdownload,format=yuv420p"));
+        let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
+        assert!(command.as_std().get_args().any(|arg| arg == "vulkan=tm"));
+        assert!(can_retry_in_software(options, false));
+        assert!(!can_retry_in_software(options, true));
+        let fallback = fallback_options(options);
+        assert!(output_filter(fallback, 720).contains("zscale=transfer=linear"));
+        assert!(!can_retry_in_software(fallback, false));
+    }
+
+    #[test]
     fn gpu_tone_mapping_uses_backend_specific_filters_and_bounded_fallback() {
         use crate::hardware::Encoder;
         for (encoder, filter) in [(Encoder::Vaapi, "tonemap_vaapi"), (Encoder::Qsv, "vpp_qsv=tonemap=1"), (Encoder::Nvenc, "tonemap_opencl")] {
             let options = HlsOptions {
                 height: 720, bitrate: 3_000_000, copy_video: false,
-                encoder, hevc: true, adaptive: false, tone_map: true, gpu_tone_map: true,
+                encoder, hevc: true, adaptive: false, tone_map: true, gpu_tone_map: true, dynamic_tone_map: false,
                 audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
             };
             let graph = pipeline_filter(encoder, 720, true, true);
@@ -735,7 +777,7 @@ mod tests {
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
                 encoder: crate::hardware::Encoder::Software, hevc: false, adaptive: false,
-                tone_map: true, gpu_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
+                tone_map: true, gpu_tone_map: false, dynamic_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
                 hls_command(&input, &dir, options).status()).await.unwrap().unwrap();
@@ -756,7 +798,7 @@ mod tests {
         for encoder in [crate::hardware::Encoder::Software, crate::hardware::Encoder::Nvenc] {
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder, hevc: true, adaptive: false, tone_map: false, gpu_tone_map: false, audio_stream_index: Some(4), subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 12345,
+                encoder, hevc: true, adaptive: false, tone_map: false, gpu_tone_map: false, dynamic_tone_map: false, audio_stream_index: Some(4), subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 12345,
             };
             let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
             let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
@@ -790,7 +832,7 @@ mod tests {
             tokio::fs::create_dir(&dir).await.unwrap();
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder: crate::hardware::Encoder::Software, hevc, adaptive: false, tone_map: false, gpu_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
+                encoder: crate::hardware::Encoder::Software, hevc, adaptive: false, tone_map: false, gpu_tone_map: false, dynamic_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
                 hls_command(&input, &dir, options).status()).await.unwrap().unwrap();
@@ -818,7 +860,7 @@ mod tests {
         let options = HlsOptions {
             height: 360, bitrate: 800_000, copy_video: false,
             encoder: crate::hardware::Encoder::Software, hevc: false, adaptive: false,
-            tone_map: false, gpu_tone_map: false, audio_stream_index: None,
+            tone_map: false, gpu_tone_map: false, dynamic_tone_map: false, audio_stream_index: None,
             subtitle_stream_index: None, bitmap_subtitle_index: Some(4), start_position_ms: 0,
         };
         let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
@@ -870,7 +912,7 @@ mod tests {
         let options = HlsOptions {
             height: 360, bitrate: 800_000, copy_video: false,
             encoder: crate::hardware::Encoder::Software, hevc: false, adaptive: false,
-            tone_map: false, gpu_tone_map: false, audio_stream_index: None,
+            tone_map: false, gpu_tone_map: false, dynamic_tone_map: false, audio_stream_index: None,
             subtitle_stream_index: None, bitmap_subtitle_index: Some(1), start_position_ms: 0,
         };
         assert!(tokio::time::timeout(Duration::from_secs(30), hls_command(&input, &dir, options).status())
@@ -900,7 +942,7 @@ mod tests {
             for hevc in [false, true] {
                 let options = HlsOptions {
                     height: 720, bitrate: 3_000_000, copy_video: false,
-                    encoder, hevc, adaptive: true, tone_map: true, gpu_tone_map: true,
+                    encoder, hevc, adaptive: true, tone_map: true, gpu_tone_map: true, dynamic_tone_map: false,
                     audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
                 };
                 let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
@@ -929,7 +971,7 @@ mod tests {
         let options = HlsOptions {
             height: 480, bitrate: 1_500_000, copy_video: false,
             encoder: crate::hardware::Encoder::Software, hevc: false, adaptive: true,
-            tone_map: false, gpu_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
+            tone_map: false, gpu_tone_map: false, dynamic_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
         };
         assert!(!publish_playlist_if_ready(&dir, options).await);
         assert!(tokio::time::timeout(Duration::from_secs(30), hls_command(&input, &dir, options).status()).await.unwrap().unwrap().success());
@@ -960,7 +1002,7 @@ mod tests {
         let options = HlsOptions {
             height: 480, bitrate: 1_500_000, copy_video: false,
             encoder: crate::hardware::Encoder::Software, hevc: true, adaptive: true,
-            tone_map: false, gpu_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
+            tone_map: false, gpu_tone_map: false, dynamic_tone_map: false, audio_stream_index: None, subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
         };
         assert!(!publish_playlist_if_ready(&dir, options).await);
         assert!(tokio::time::timeout(Duration::from_secs(30), hls_command(&input, &dir, options).status()).await.unwrap().unwrap().success());

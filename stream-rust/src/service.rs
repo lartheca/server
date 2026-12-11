@@ -124,6 +124,9 @@ impl EngineService for Engine {
                 let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
                 let burn = matches!(req.video_codec.as_str(), "h264_burn" | "hevc_burn");
                 let tone_map = first.is_some_and(|s| s.hdr);
+                if tone_map && !hdr_details.static_base_compatible() {
+                    return Err(Status::invalid_argument("HDR source has no supported compatible base layer"));
+                }
                 if burn && (req.start_position_ms != 0 || !first.is_some_and(|s| !s.hdr)
                     || hdr_details.dolby_vision || hdr_details.hdr10_plus) {
                     return Err(Status::invalid_argument("bitmap subtitles require SDR HLS at offset zero"));
@@ -157,6 +160,13 @@ impl EngineService for Engine {
                 if adaptive && encoder == crate::hardware::Encoder::VideoToolbox {
                     encoder = crate::hardware::Encoder::Software;
                 }
+                // The optional dynamic metadata filter uses Vulkan and a
+                // software encoder. Avoid mixing incompatible GPU contexts.
+                let dynamic_tone_map = tone_map && hdr_details.dynamic_candidate()
+                    && std::env::var("LARTHECA_DYNAMIC_HDR_TONE_MAPPING").as_deref() == Ok("true");
+                if dynamic_tone_map {
+                    encoder = crate::hardware::Encoder::Software;
+                }
                 // GPU tone mapping is opt-in until validated on real devices.
                 // Unknown metadata and unsupported backends use the CPU path.
                 let gpu_tone_map = tone_map
@@ -171,6 +181,7 @@ impl EngineService for Engine {
                     adaptive,
                     tone_map,
                     gpu_tone_map,
+                    dynamic_tone_map,
                     audio_stream_index,
                     subtitle_stream_index,
                     bitmap_subtitle_index,

@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- HDR inspection checks Dolby Vision profile/base-layer compatibility and samples frame metadata for HDR10+. HLS rejects detected incompatible Dolby Vision rather than applying a generic HDR10 transform; compatible bases can use static SDR conversion. Optional Vulkan/libplacebo conversion for compatible profile 8 and HDR10+ has pre-publication static fallback; dynamic metadata fidelity is not validated. CPU SDR conversion removes inherited frame side data.
+
 - Embedded PGS and VobSub bitmap subtitles can be explicitly burned into SDR single-rendition H.264 or HEVC HLS (`subtitle_mode=burn`). The video is composited before encoding; no WebVTT path is returned. HDR, adaptive and nonzero-offset bitmap compositing remain unsupported. Added a synthetic PGS pixel-level regression test.
 
 - Experimental hardware adaptive H.264/HEVC encoding for VAAPI, QSV and NVENC (opt in with `LARTHECA_HARDWARE_ADAPTIVE=true`), with codec-specific forced IDR options, shared cache accounting and staged pre-publication fallback. Adaptive jobs check common segment durations before publication and final segment counts on completion. Real-device switching validation remains pending.

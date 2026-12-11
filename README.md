@@ -82,6 +82,7 @@ make check        # fmt, lint, tests for both sides
 | `LARTHECA_FFPROBE` | `ffprobe` | engine |
 | `LARTHECA_TRANSCODING` | `true` | engine |
 | `LARTHECA_HARDWARE_ADAPTIVE` | `false` | engine; experimental two-rendition hardware encoding |
+| `LARTHECA_DYNAMIC_HDR_TONE_MAPPING` | `false` | engine; experimental Vulkan/libplacebo on compatible HDR base layers |
 | `LARTHECA_GPU_TONE_MAPPING` | `false` | engine; experimental GPU HDR conversion, falls back before publication |
 | `LARTHECA_SHUTDOWN_GRACE` | `10s` | api |
 
@@ -96,3 +97,8 @@ Set `LARTHECA_GPU_TONE_MAPPING=true` to try GPU tone mapping after selecting a w
 
 
 Adaptive H.264 and HEVC can also try VAAPI, QSV or NVENC by setting `LARTHECA_HARDWARE_ADAPTIVE=true`. Each rendition uses its own encoder in a shared FFmpeg process. Both playlists must have matching segment durations before the master is exposed; after publication, detected misalignment terminates the job rather than switching encoders. Hardware session limits and switching on actual clients must still be validated. Software remains the default for adaptive HLS.
+
+
+### Dynamic HDR policy
+
+FFprobe checks stream metadata and a bounded initial frame sample for Dolby Vision and HDR10+; absence in the sample is not proof of absence throughout the film. HLS conversion of detected Dolby Vision requires a known compatible base (profile 7/CCID 6 PQ, profile 8/CCID 1 PQ or 4 HLG). Profile 5 and unknown/incompatible profiles are rejected for transcoding rather than incorrectly interpreted as HDR10. Explicit Direct Play continues to deliver original bytes; automatic playback still uses the generic HDR capability until per-format negotiation is added. `LARTHECA_DYNAMIC_HDR_TONE_MAPPING=true` optionally tries the Vulkan/libplacebo filter for HDR10+ or compatible Dolby Vision profile 8 with software encoding, falling back to static SDR conversion before publication. Dolby Vision enhancement layers, dynamic metadata fidelity, profile 5 decoding and real-device validation are not implemented/verified. No new runtime packages are installed by this change; the operator needs a compatible FFmpeg/libplacebo and Vulkan driver.
