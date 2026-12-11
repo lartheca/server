@@ -35,10 +35,15 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 	var video *pb.Stream
 	audioCompatible:=true
 	selectedAudioFound := opt.AudioStreamIndex == nil
+	selectedSubtitleFound := opt.SubtitleStreamIndex == nil
 	for _,track:=range info.GetStreams(){
 		switch track.GetKind(){
 		case pb.StreamKind_STREAM_KIND_VIDEO:
 			if video==nil{video=track}
+		case pb.StreamKind_STREAM_KIND_SUBTITLE:
+			if opt.SubtitleStreamIndex != nil && track.GetIndex() == *opt.SubtitleStreamIndex && slices.Contains([]string{"subrip", "ass", "ssa", "webvtt", "mov_text", "text"}, track.GetCodec()) {
+				selectedSubtitleFound = true
+			}
 		case pb.StreamKind_STREAM_KIND_AUDIO:
 			if opt.AudioStreamIndex != nil && track.GetIndex() == *opt.AudioStreamIndex {
 				selectedAudioFound = true
@@ -46,7 +51,7 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 			if !slices.Contains(c.AudioCodecs,track.GetCodec()){audioCompatible=false}
 		}
 	}
-	if !selectedAudioFound { return opt, false }
+	if !selectedAudioFound || !selectedSubtitleFound || opt.SubtitleStreamIndex != nil && opt.StartPositionMs != 0 { return opt, false }
 	if opt.StartPositionMs > 0 && (info.GetDurationMs() <= 0 || opt.StartPositionMs >= info.GetDurationMs()) { return opt, false }
 	if video==nil || video.GetHeight()<=0 || video.GetCodec()=="" {return opt,false}
 	height:=video.GetHeight()
@@ -56,7 +61,7 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 	}
 	withinLimit:=height<=c.MaxHeight && (opt.MaxHeight==0 || height<=opt.MaxHeight) &&
 		(opt.MaxBitrate==0 || originalBitrate>0 && originalBitrate<=float64(opt.MaxBitrate))
-	if opt.StartPositionMs == 0 && opt.AudioStreamIndex == nil && withinLimit && (!video.GetHdr() || c.HDR) && audioCompatible &&
+	if opt.StartPositionMs == 0 && opt.AudioStreamIndex == nil && opt.SubtitleStreamIndex == nil && withinLimit && (!video.GetHdr() || c.HDR) && audioCompatible &&
 		slices.Contains(c.Containers,info.GetContainer()) && slices.Contains(c.VideoCodecs,video.GetCodec()){
 		opt.Mode="direct_play";opt.MaxHeight=0;opt.MaxBitrate=0
 		return opt,true

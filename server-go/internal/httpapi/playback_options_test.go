@@ -69,3 +69,20 @@ func TestPlaybackStartPosition(t *testing.T) {
         }
     }
 }
+
+func TestPlaybackSubtitleIndex(t *testing.T) {
+    for _, tc := range []struct{ body string; ok bool }{
+        {`{"mode":"hls","subtitle_stream_index":0}`, true},
+        {`{"mode":"direct_stream","subtitle_stream_index":3}`, true},
+        {`{"mode":"direct_play","subtitle_stream_index":3}`, false},
+        {`{"mode":"hls","subtitle_stream_index":-1}`, false},
+        {`{"mode":"hls","subtitle_stream_index":2147483647}`, false},
+        {`{"mode":"hls","subtitle_stream_index":3,"start_position_ms":1000}`, false},
+    } {
+        w := httptest.NewRecorder()
+        got, ok := readPlaybackOptions(w, httptest.NewRequest("POST", "/playback", strings.NewReader(tc.body)))
+        if ok != tc.ok || ok && got.SubtitleStreamIndex == nil {
+            t.Fatalf("%s: got %+v, %v", tc.body, got, ok)
+        }
+    }
+}

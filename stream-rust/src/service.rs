@@ -122,6 +122,7 @@ impl EngineService for Engine {
                 let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
                 validate_start_position(req.start_position_ms, info.duration_ms, copy_video)?;
                 let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
+                let subtitle_stream_index = selected_subtitle_index(req.subtitle_stream_index, req.start_position_ms, &info)?;
                 let tone_map = first.is_some_and(|s| s.hdr);
                 let hevc = req.video_codec == "hevc";
                 if copy_video {
@@ -146,6 +147,7 @@ impl EngineService for Engine {
                     hevc,
                     tone_map,
                     audio_stream_index,
+                    subtitle_stream_index,
                     start_position_ms: req.start_position_ms,
                 };
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
@@ -217,6 +219,23 @@ fn validate_start_position(position: i64, duration: i64, copy_video: bool) -> Re
         return Err(Status::invalid_argument("invalid HLS start position"));
     }
     Ok(())
+}
+
+fn selected_subtitle_index(encoded: i32, start_position_ms: i64, info: &ProbeResponse) -> Result<Option<i32>, Status> {
+    if encoded == 0 {
+        return Ok(None);
+    }
+    if encoded < 0 || start_position_ms != 0 {
+        return Err(Status::invalid_argument("invalid subtitle selection"));
+    }
+    let index = encoded - 1;
+    if info.streams.iter().any(|stream| stream.index == index
+        && stream.kind == crate::pb::StreamKind::Subtitle as i32
+        && matches!(stream.codec.as_str(), "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text")) {
+        Ok(Some(index))
+    } else {
+        Err(Status::invalid_argument("requested text subtitle unavailable"))
+    }
 }
 
 fn selected_audio_index(encoded: i32, info: &ProbeResponse) -> Result<Option<i32>, Status> {
@@ -370,6 +389,22 @@ mod tests {
             (1, 0, false), (1, 2000, true),
         ] {
             assert_eq!(validate_start_position(position, duration, copy_video).unwrap_err().code(), Code::InvalidArgument);
+        }
+    }
+
+    #[test]
+    fn subtitle_selection_requires_text_and_zero_offset() {
+        let info = ProbeResponse {
+            streams: vec![
+                crate::pb::Stream { index: 0, kind: crate::pb::StreamKind::Subtitle as i32, codec: "subrip".into(), ..Default::default() },
+                crate::pb::Stream { index: 4, kind: crate::pb::StreamKind::Subtitle as i32, codec: "hdmv_pgs_subtitle".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(selected_subtitle_index(0, 1000, &info).unwrap(), None);
+        assert_eq!(selected_subtitle_index(1, 0, &info).unwrap(), Some(0));
+        for (index, offset) in [(-1, 0), (1, 1000), (5, 0), (2, 0)] {
+            assert_eq!(selected_subtitle_index(index, offset, &info).unwrap_err().code(), Code::InvalidArgument);
         }
     }
 

@@ -85,6 +85,7 @@ type playbackOptions struct {
 	Mode string `json:"mode"`
 	VideoCodec string `json:"video_codec"`
 	AudioStreamIndex *int32 `json:"audio_stream_index"`
+	SubtitleStreamIndex *int32 `json:"subtitle_stream_index"`
 	StartPositionMs int64 `json:"start_position_ms"`
 	MaxHeight int32 `json:"max_height"`
 	MaxBitrate int64 `json:"max_bitrate_bps"`
@@ -101,6 +102,10 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 		if err:=dec.Decode(&opt);err!=nil || dec.Decode(new(any))!=io.EOF{
 			writeProblem(w,400,"Invalid playback options","");return opt,false
 		}
+	}
+	if opt.SubtitleStreamIndex != nil && (*opt.SubtitleStreamIndex < 0 || *opt.SubtitleStreamIndex == 2147483647 || opt.Mode == "direct_play" || opt.StartPositionMs != 0) {
+		writeProblem(w, 400, "Invalid subtitle stream selection", "")
+		return opt, false
 	}
 	if opt.StartPositionMs < 0 || opt.StartPositionMs > 0 && opt.Mode != "hls" && opt.Mode != "auto" {
 		writeProblem(w, 400, "Invalid playback start position", "")
@@ -172,6 +177,9 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 		if opt.AudioStreamIndex != nil {
 			request.AudioStreamIndex = *opt.AudioStreamIndex + 1
 		}
+		if opt.SubtitleStreamIndex != nil {
+			request.SubtitleStreamIndex = *opt.SubtitleStreamIndex + 1
+		}
 		request.StartPositionMs = opt.StartPositionMs
 		request.MaxHeight=opt.MaxHeight
 		request.MaxBitrateBps=opt.MaxBitrate
@@ -179,7 +187,7 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	}
 	result,err:=client.StartSession(ctx,request)
 	if err != nil {
-		if (opt.AudioStreamIndex != nil || opt.StartPositionMs > 0) && status.Code(err) == codes.InvalidArgument {
+		if (opt.AudioStreamIndex != nil || opt.SubtitleStreamIndex != nil || opt.StartPositionMs > 0) && status.Code(err) == codes.InvalidArgument {
 			writeProblem(w, 422, "Requested playback options unavailable", "")
 			return
 		}
@@ -197,7 +205,11 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	if s.playbacks==nil{s.playbacks=make(map[string]playbackGrant)}
 	s.playbacks[id]=playbackGrant{session:session,item:f.ItemID,file:f.ID,path:f.Path,node:node,digest:digest,unlockDigest:unlockDigest,issued:now,expires:expires}
 	w.Header().Set("Cache-Control","no-store")
-	writeJSON(w,201,map[string]any{"session_id":id,"playback_path":result.GetPlaybackPath(),"streaming_token":token,"expires_at":expires,"mode":opt.Mode})
+	response := map[string]any{"session_id": id, "playback_path": result.GetPlaybackPath(), "streaming_token": token, "expires_at": expires, "mode": opt.Mode}
+	if opt.SubtitleStreamIndex != nil {
+		response["subtitle_path"] = "/stream/" + id + "/subtitles.vtt"
+	}
+	writeJSON(w, 201, response)
 }
 
 // authorizeStream is called by the Rust gateway before serving bytes.

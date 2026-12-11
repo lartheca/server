@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- HLS and Direct Stream can extract an explicitly selected embedded text subtitle as a bounded WebVTT resource, returned separately to the player and protected by the same device-bound streaming authorization. Automatic playback honors selection; bitmap subtitles, styling preservation and nonzero source offsets with subtitles remain unsupported.
+
 - Fixed automatic playback validation to check selected audio after examining all streams, regardless of stream order.
 
 - Encoded HLS sessions can start at a requested source offset in milliseconds, including automatic playback mode. Nonzero offsets are validated against the probed duration and use accurate FFmpeg input seeking; remux and Direct Play remain client-seek paths. Persistent profile progress is not part of this change.

@@ -150,7 +150,7 @@ async fn hls_asset(
     method: Method,
     headers: HeaderMap,
 ) -> Response {
-    if asset != "index.m3u8" && asset != "init.mp4" && !crate::transcode::valid_segment(&asset) {
+    if asset != "index.m3u8" && asset != "init.mp4" && asset != "subtitles.vtt" && !crate::transcode::valid_segment(&asset) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Some(token) = token_from(&headers, q) else {
@@ -176,6 +176,9 @@ async fn hls_asset(
             .unwrap();
     }
     let path = job.dir.join(&asset);
+    if asset == "subtitles.vtt" && !path.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let meta = match tokio::fs::symlink_metadata(&path).await {
         Ok(meta) if meta.is_file() => meta,
         _ => return Response::builder()
@@ -227,7 +230,7 @@ async fn hls_asset(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     Response::builder()
-        .header(header::CONTENT_TYPE, if asset.ends_with(".ts") { "video/mp2t" } else { "video/mp4" })
+        .header(header::CONTENT_TYPE, if asset == "subtitles.vtt" { "text/vtt; charset=utf-8" } else if asset.ends_with(".ts") { "video/mp2t" } else { "video/mp4" })
         .header(header::CACHE_CONTROL, "private, no-store")
         .header(header::CONTENT_LENGTH, meta.len())
         .body(if method == Method::HEAD { Body::empty() } else { Body::from_stream(ReaderStream::new(file)) })

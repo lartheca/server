@@ -104,3 +104,21 @@ func TestAutoSelectedAudioIsIndependentOfStreamOrder(t *testing.T) {
         }
     }
 }
+
+func TestAutoSelectedTextSubtitle(t *testing.T) {
+    index := int32(3)
+    opt := playbackOptions{Mode: "auto", SubtitleStreamIndex: &index, Capabilities: &playerCapabilities{
+        Containers: []string{"mov"}, VideoCodecs: []string{"h264"}, AudioCodecs: []string{"aac"}, MaxHeight: 1080, HLS: true,
+    }}
+    subtitle := &pb.Stream{Index: 3, Kind: pb.StreamKind_STREAM_KIND_SUBTITLE, Codec: "subrip"}
+    info := &pb.ProbeResponse{Container: "mov", Streams: []*pb.Stream{
+        {Index: 0, Kind: pb.StreamKind_STREAM_KIND_VIDEO, Codec: "h264", Height: 720}, subtitle,
+    }}
+    if got, ok := choosePlayback(opt, info, true); !ok || got.Mode != "direct_stream" {
+        t.Fatalf("explicit subtitle must use HLS: %+v, %v", got, ok)
+    }
+    subtitle.Codec = "hdmv_pgs_subtitle"
+    if _, ok := choosePlayback(opt, info, true); ok {
+        t.Fatal("bitmap subtitles are not supported")
+    }
+}

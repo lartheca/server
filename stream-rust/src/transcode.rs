@@ -35,6 +35,7 @@ pub struct HlsOptions {
     pub hevc: bool,
     pub tone_map: bool,
     pub audio_stream_index: Option<i32>,
+    pub subtitle_stream_index: Option<i32>,
     pub start_position_ms: i64,
 }
 
@@ -65,6 +66,12 @@ pub async fn start(
     {
         use std::os::unix::fs::PermissionsExt;
         tokio::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).await?;
+    }
+    if let Some(index) = options.subtitle_stream_index {
+        if let Err(err) = extract_subtitle(input, &dir, index).await {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            return Err(err);
+        }
     }
     let mut command = hls_command(input, &dir, options);
     let mut child = match command.spawn() {
@@ -161,13 +168,38 @@ async fn playlist_ready(dir: &Path) -> bool {
 async fn clear_output(dir: &Path) -> std::io::Result<()> {
     let mut entries = tokio::fs::read_dir(dir).await?;
     while let Some(entry) = entries.next_entry().await? {
-        tokio::fs::remove_file(entry.path()).await?;
+        if entry.file_name() != "subtitles.vtt" {
+            tokio::fs::remove_file(entry.path()).await?;
+        }
+    }
+    Ok(())
+}
+
+const SUBTITLE_LIMIT: u64 = 16 * 1024 * 1024;
+
+async fn extract_subtitle(input: &Path, dir: &Path, index: i32) -> anyhow::Result<()> {
+    let output = dir.join("subtitles.vtt");
+    let mut command = Command::new("ffmpeg");
+    command.kill_on_drop(true).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file", "-i"])
+        .arg(input)
+        .arg("-map").arg(format!("0:{index}"))
+        .args(["-vn", "-an", "-dn", "-map_metadata", "-1", "-c:s", "webvtt", "-f", "webvtt", "-fs"])
+        .arg(SUBTITLE_LIMIT.to_string())
+        .arg(&output);
+    let status = tokio::time::timeout(Duration::from_secs(10), command.status()).await??;
+    if !status.success() {
+        anyhow::bail!("subtitle extraction failed");
+    }
+    let meta = tokio::fs::symlink_metadata(&output).await?;
+    if !meta.is_file() || meta.len() >= SUBTITLE_LIMIT {
+        anyhow::bail!("subtitle output too large");
     }
     Ok(())
 }
 
 fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
-    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map, audio_stream_index, start_position_ms } = options;
+    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map, audio_stream_index, start_position_ms, .. } = options;
     let mut command = Command::new("ffmpeg");
     command
         .kill_on_drop(true)
@@ -260,7 +292,7 @@ mod tests {
     async fn fallback_discards_partial_output_before_publication() {
         let options = HlsOptions {
             height: 360, bitrate: 800_000, copy_video: false,
-            encoder: crate::hardware::Encoder::Nvenc, hevc: true, tone_map: false, audio_stream_index: None, start_position_ms: 0,
+            encoder: crate::hardware::Encoder::Nvenc, hevc: true, tone_map: false, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
         };
         assert!(can_retry_in_software(options, false));
         assert!(!can_retry_in_software(options, true));
@@ -270,12 +302,14 @@ mod tests {
         assert!(!can_retry_in_software(HlsOptions { copy_video: true, ..options }, false));
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
+        tokio::fs::write(dir.join("subtitles.vtt"), b"WEBVTT").await.unwrap();
         tokio::fs::write(dir.join("init.mp4"), b"partial").await.unwrap();
         tokio::fs::write(dir.join("seg-000000.m4s.tmp"), b"partial").await.unwrap();
         assert!(!playlist_ready(dir).await);
         clear_output(dir).await.unwrap();
         assert!(dir.is_dir());
         assert!(!dir.join("init.mp4").exists());
+        assert!(dir.join("subtitles.vtt").is_file());
         assert!(!dir.join("seg-000000.m4s.tmp").exists());
         tokio::fs::write(dir.join("index.m3u8"), b"#EXTM3U").await.unwrap();
         assert!(playlist_ready(dir).await);
@@ -320,7 +354,7 @@ mod tests {
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
                 encoder: crate::hardware::Encoder::Software, hevc: false,
-                tone_map: true, audio_stream_index: None, start_position_ms: 0,
+                tone_map: true, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
                 hls_command(&input, &dir, options).status()).await.unwrap().unwrap();
@@ -341,7 +375,7 @@ mod tests {
         for encoder in [crate::hardware::Encoder::Software, crate::hardware::Encoder::Nvenc] {
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder, hevc: true, tone_map: false, audio_stream_index: Some(4), start_position_ms: 12345,
+                encoder, hevc: true, tone_map: false, audio_stream_index: Some(4), subtitle_stream_index: None, start_position_ms: 12345,
             };
             let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
             let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
@@ -375,7 +409,7 @@ mod tests {
             tokio::fs::create_dir(&dir).await.unwrap();
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder: crate::hardware::Encoder::Software, hevc, tone_map: false, audio_stream_index: None, start_position_ms: 0,
+                encoder: crate::hardware::Encoder::Software, hevc, tone_map: false, audio_stream_index: None, subtitle_stream_index: None, start_position_ms: 0,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
                 hls_command(&input, &dir, options).status()).await.unwrap().unwrap();
