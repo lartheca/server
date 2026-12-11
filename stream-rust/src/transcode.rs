@@ -1040,10 +1040,10 @@ mod tests {
                 if adaptive {
                     assert_eq!(adaptive_alignment(&dir, true).await, Alignment::Aligned);
                 }
-                let playlists: &[(&str, i32)] = if adaptive {
-                    &[("low.m3u8", 360), ("high.m3u8", height)]
+                let playlists = if adaptive {
+                    vec![("low.m3u8", 360), ("high.m3u8", height)]
                 } else {
-                    &[("index.m3u8", height)]
+                    vec![("index.m3u8", height)]
                 };
                 for (playlist, height) in playlists {
                     let output = Command::new("ffprobe").kill_on_drop(true)
