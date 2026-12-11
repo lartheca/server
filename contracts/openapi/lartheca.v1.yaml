@@ -536,6 +536,116 @@ paths:
         "429": { description: Artwork retrieval busy }
         "503": { description: Artwork unavailable }
 
+  /saved-movies:
+    get:
+      tags: [media]
+      operationId: listSavedMovies
+      summary: List ordinary saved movies independently of local files
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Profile-scoped movie favorites and watchlist
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Provider unavailable }
+
+  /discovery/movie/{tmdbId}/flags:
+    parameters:
+      - name: tmdbId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+      - name: language
+        in: query
+        schema: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+    get:
+      tags: [media]
+      operationId: getSavedMovieFlags
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Current personal movie flags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [favorite, watchlist]
+                properties:
+                  favorite: { type: boolean }
+                  watchlist: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Provider unavailable }
+    put:
+      tags: [media]
+      operationId: putSavedMovieFlags
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favorite, watchlist]
+              properties:
+                favorite: { type: boolean }
+                watchlist: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Movie unavailable }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Provider unavailable }
+
+  /discovery/collections/{collectionId}:
+    parameters:
+      - name: collectionId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+      - name: language
+        in: query
+        schema: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+    get:
+      tags: [media]
+      operationId: getMovieCollection
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Ordinary movies in the collection, sorted by release date
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, items]
+                properties:
+                  name: { type: string }
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+        "404": { description: Collection unavailable }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Provider unavailable }
+
+
   /discovery/{kind}/{tmdbId}:
     get:
       tags: [media]
@@ -580,6 +690,7 @@ paths:
                   genres: { type: array, items: { type: string } }
                   studios: { type: array, items: { type: string } }
                   collection: { type: string }
+                  collection_id: { type: integer, minimum: 0 }
                   cast: { type: array, items: { type: object, additionalProperties: true } }
                   crew: { type: array, items: { type: object, additionalProperties: true } }
                   similar: { type: array, items: { type: object, additionalProperties: true } }
