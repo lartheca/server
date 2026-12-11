@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -32,6 +34,15 @@ func providerCheckRequest(ctx context.Context, provider, credential string) (*ht
 		endpoint = "https://api.themoviedb.org/3/authentication"
 	case "fanart":
 		endpoint = "https://webservice.fanart.tv/v3/movies/550"
+	case "stashdb":
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://stashdb.org/graphql", strings.NewReader(`{"query":"query { version { __typename } }"}`))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("ApiKey", credential)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		return req, nil
 	default:
 		return nil, errors.New("unknown provider")
 	}
@@ -74,7 +85,7 @@ func (s *Server) testProviderCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	provider := r.PathValue("providerId")
-	if provider != "tmdb" && provider != "fanart" {
+	if provider != "tmdb" && provider != "fanart" && provider != "stashdb" {
 		writeProblem(w, 404, "Unknown provider", "")
 		return
 	}
@@ -126,5 +137,23 @@ func (s *Server) testProviderCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer response.Body.Close()
+	if provider == "stashdb" && response.StatusCode == http.StatusOK {
+		var payload struct {
+			Data struct {
+				Version *struct {
+					Type string `json:"__typename"`
+				} `json:"version"`
+			} `json:"data"`
+			Errors []json.RawMessage `json:"errors"`
+		}
+		if err := json.NewDecoder(io.LimitReader(response.Body, 65536)).Decode(&payload); err != nil {
+			result("unavailable")
+		} else if len(payload.Errors) != 0 || payload.Data.Version == nil || payload.Data.Version.Type != "Version" {
+			result("invalid")
+		} else {
+			result("valid")
+		}
+		return
+	}
 	result(providerCheckStatus(response.StatusCode))
 }
