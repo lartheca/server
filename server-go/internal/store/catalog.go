@@ -3,9 +3,21 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
+
+type CatalogTMDB struct {
+    ID int64 `json:"id"`
+    Title string `json:"title"`
+    Overview string `json:"overview"`
+    OriginalTitle string `json:"original_title"`
+    Date string `json:"date"`
+    Language string `json:"language"`
+    PosterPath string `json:"-"`
+    PosterID string `json:"poster_id,omitempty"`
+}
 
 type CatalogItem struct {
 	ID          string  `json:"id"`
@@ -20,6 +32,7 @@ type CatalogItem struct {
 	Overview    *string `json:"overview"`
 	Available   bool    `json:"available"`
 	CanPlay     bool    `json:"can_play"`
+	TMDB *CatalogTMDB `json:"tmdb,omitempty"`
 }
 
 type CatalogPage struct {
@@ -29,7 +42,7 @@ type CatalogPage struct {
 
 const catalogItemSelect = `
 	SELECT i.id,i.library_id,i.parent_id,i.kind,i.title,i.original_title,i.year,
-	i.index_number,i.parent_index,i.overview,
+	i.index_number,i.parent_index,i.overview,CAST(i.metadata AS TEXT),
 	EXISTS (SELECT 1 FROM media_files f WHERE f.media_item_id=i.id AND f.missing_since IS NULL),
 	g.can_play
 	FROM media_items i JOIN libraries l ON l.id=i.library_id
@@ -53,11 +66,24 @@ type catalogRow interface {
 
 func readCatalogItem(row catalogRow) (CatalogItem, error) {
 	var item CatalogItem
+	var metadata string
 	err := row.Scan(&item.ID, &item.LibraryID, &item.ParentID, &item.Kind, &item.Title,
-		&item.Original, &item.Year, &item.Index, &item.ParentIndex, &item.Overview,
+		&item.Original, &item.Year, &item.Index, &item.ParentIndex, &item.Overview, &metadata,
 		&item.Available, &item.CanPlay)
+	if err == nil && (item.Kind == "movie" || item.Kind == "series") {
+		item.TMDB = catalogTMDB(metadata)
+	}
 	item.CanPlay = item.CanPlay && item.Available
 	return item, err
+}
+
+func catalogTMDB(metadata string) *CatalogTMDB {
+    var raw struct { TMDB *TMDBSnapshot `json:"tmdb"` }
+    if json.Unmarshal([]byte(metadata), &raw) != nil || raw.TMDB == nil ||
+        raw.TMDB.ID <= 0 || raw.TMDB.Title == "" { return nil }
+    t := raw.TMDB
+    return &CatalogTMDB{ID:t.ID,Title:t.Title,Overview:t.Overview,OriginalTitle:t.OriginalTitle,
+        Date:t.Date,Language:t.Language,PosterPath:t.PosterPath}
 }
 
 func (s *Store) GetCatalogItem(ctx context.Context, session DeviceSession, unlock, id string, now time.Time) (CatalogItem, error) {

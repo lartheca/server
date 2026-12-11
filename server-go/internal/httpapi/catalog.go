@@ -42,6 +42,9 @@ func (s *Server) catalogItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	for i := range page.Items {
+		attachCatalogArtwork(&page.Items[i], session.ID, unlock[0])
+	}
 	writeJSON(w, 200, page)
 }
 
@@ -66,7 +69,14 @@ func (s *Server) catalogItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	attachCatalogArtwork(&item, session.ID, unlock[0])
 	writeJSON(w, 200, item)
+}
+
+func attachCatalogArtwork(item *store.CatalogItem, session, unlock string) {
+    if item.TMDB != nil {
+        item.TMDB.PosterID = registerArtwork(item.TMDB.PosterPath, "w342", session, unlock)
+    }
 }
 
 func catalogError(w http.ResponseWriter, err error) {

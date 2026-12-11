@@ -90,7 +90,7 @@ paths:
                 start_position_ms: { type: integer, format: int64, minimum: 0, default: 0, description: Start transcoding at this offset in milliseconds. Nonzero offsets require hls or auto with transcoding; Direct Play seeking is handled by the player. }
                 subtitle_stream_index: { type: integer, minimum: 0, maximum: 2147483646, description: Absolute subtitle stream index from probe. Text tracks use a separate authenticated WebVTT resource by default. Bitmap tracks require subtitle_mode burn. }
                 subtitle_mode: { type: string, enum: [webvtt, burn], default: webvtt, description: Burn selected embedded PGS or DVD bitmap subtitle into SDR video. Explicit non-adaptive HLS at offset zero only. No subtitle_path is returned in burn mode. }
-                audio_stream_index: { type: integer, minimum: 0, maximum: 2147483646, description: Absolute audio stream index returned by probe. Supported in direct_stream, hls and auto; omitted selects the first audio track. Auto uses HLS to honor explicit selection. }
+                audio_stream_index: { type: integer, minimum: 0, maximum: 2147483646, description: "Absolute audio stream index returned by probe. Supported in direct_stream, hls and auto; omitted selects the first audio track. Auto uses HLS to honor explicit selection." }
                 capabilities:
                   type: object
                   additionalProperties: false
@@ -122,7 +122,7 @@ paths:
                   mode: { type: string, enum: [direct_play, direct_stream, hls] }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "422": { description: No compatible playback mode or requested audio track, subtitle track or start position is unavailable }
+        "422": { description: "No compatible playback mode or requested audio track, subtitle track or start position is unavailable" }
         "503": { description: Playback engine unavailable }
   /media/{itemId}/probe:
     get:
@@ -1428,6 +1428,56 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /admin/media/{itemId}/metadata/tmdb:
+    put:
+      tags: [media]
+      operationId: associateTMDB
+      summary: Associate or refresh verified TMDB metadata for a local movie or series
+      description: Requires an unlocked PIN-protected administrator main profile and access to the ordinary enabled library. The local title and media files are preserved. Repeating the request refreshes the same association.
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tmdb_id]
+              properties:
+                tmdb_id: { type: integer, minimum: 1, maximum: 2147483647 }
+                language: { type: string, enum: [fr, en, de, es, it, pt, nl, ja], default: en }
+      responses:
+        "204": { description: Association saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: Provider media unavailable or restricted }
+        "429": { description: Provider busy or rate limited }
+        "503": { description: Provider unavailable or not configured }
+    delete:
+      tags: [media]
+      operationId: removeTMDBAssociation
+      summary: Remove the TMDB association only; keep files and playback progress
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Association removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: Operation unavailable }
+
   /media/{itemId}/children:
     get:
       tags: [media]
@@ -1790,6 +1840,18 @@ components:
         external_ids:
           type: object
           additionalProperties: { type: string }
+        tmdb:
+          type: object
+          description: Optional verified metadata associated with a local movie or series.
+          required: [id, title, overview, original_title, date, language]
+          properties:
+            id: { type: integer }
+            title: { type: string }
+            overview: { type: string }
+            original_title: { type: string }
+            date: { type: string }
+            language: { type: string }
+            poster_id: { type: string, description: Temporary profile-bound artwork identifier }
         progress: { $ref: "#/components/schemas/Progress" }
         available: { type: boolean, description: At least one indexed file is not marked missing }
         can_play: { type: boolean, description: Account has play permission and a non-missing file is indexed; playback itself requires separate authorization }
