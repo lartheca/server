@@ -19,6 +19,7 @@ mod service;
 mod sessions;
 mod ticket;
 mod transcode;
+mod hardware;
 
 use std::io::Write;
 use std::path::Path;
