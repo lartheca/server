@@ -225,7 +225,7 @@ func (s *Server) downloadPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
 	service := r.PathValue("service")
-	if service != "radarr" && service != "sonarr" {
+	if service != "radarr" && service != "sonarr" && service != "whisparr" {
 		writeProblem(w, 404, "Unknown download service", "")
 		return
 	}
@@ -252,7 +252,7 @@ func (s *Server) downloadPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, 200, map[string]any{"enabled": in.EnableRequests, "max_resolution": in.MaxResolution, "language_policy": in.downloadLanguages()})
+		writeJSON(w, 200, map[string]any{"enabled": in.EnableRequests && service != "whisparr", "max_resolution": in.MaxResolution, "language_policy": in.downloadLanguages(), "requests_supported": service != "whisparr"})
 		return
 	}
 	var policy struct {
@@ -265,6 +265,10 @@ func (s *Server) downloadPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	if policy.Enabled == nil || (policy.MaxResolution != 0 && policy.MaxResolution != 2160 && policy.MaxResolution != 1080 && policy.MaxResolution != 720) {
 		writeProblem(w, 400, "Invalid download policy", "")
+		return
+	}
+	if service == "whisparr" && *policy.Enabled {
+		writeProblem(w, 409, "Private requests are not enabled", "")
 		return
 	}
 	if policy.LanguagePolicy != nil {
