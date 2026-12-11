@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/lartheca/server/server-go/internal/library"
@@ -27,6 +28,14 @@ func (s *Server) scanManagedLibrary(w http.ResponseWriter, r *http.Request) {
 		libraryConfigurationError(w, err)
 		return
 	}
+	var acquisitionID int64
+	if raw := r.URL.Query().Get("acquisition_tmdb_id"); raw != "" {
+		acquisitionID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || acquisitionID <= 0 || acquisitionID > 2147483647 || item.MediaType != "movies" {
+			writeProblem(w, 400, "Invalid acquisition movie identity", "")
+			return
+		}
+	}
 	if s.mediaRoot == "" {
 		writeProblem(w, 503, "Media root unavailable", "")
 		return
@@ -46,17 +55,30 @@ func (s *Server) scanManagedLibrary(w http.ResponseWriter, r *http.Request) {
 		libraryConfigurationError(w, err)
 		return
 	}
+	reconciliation := ""
+	if acquisitionID > 0 {
+		reconciliation = s.reconcileImportedMovie(ctx, session, unlock, item.ID, acquisitionID, r.URL.Query().Get("language"))
+	}
 	var metadata automaticTMDBReport
 	if item.Universe != "adult" && (item.MediaType == "movies" || item.MediaType == "series") {
 		metadata = s.associateScannedTMDB(ctx, session, unlock, item.ID, r.URL.Query().Get("language"))
 	}
-	writeJSON(w, 200, map[string]int{
+	if acquisitionID > 0 {
+		if _, err := s.store.FindPlayableTMDBMovie(ctx, session, unlock, acquisitionID, time.Now()); err == nil {
+			reconciliation = "available"
+		}
+	}
+	out := map[string]any{
 		"tmdb_matched": metadata.Matched, "tmdb_unmatched": metadata.Unmatched,
 		"tmdb_deferred": metadata.Deferred, "tmdb_errors": metadata.Errors,
 		"added": report.Added, "updated": report.Updated,
 		"unchanged": report.Unchanged, "missing": report.Missing,
 		"skipped": report.Skipped, "errors": len(report.FileErrors),
-	})
+	}
+	if reconciliation != "" {
+		out["acquisition_reconciliation"] = reconciliation
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) listVisibleLibraries(w http.ResponseWriter, r *http.Request) {
