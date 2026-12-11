@@ -30,27 +30,31 @@ type tmdbVideo struct {
 
 var youtubeTrailerKey = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
 
-func selectTrailer(videos []tmdbVideo, language string) string {
-	best, score := "", -1
+func preferredTrailer(videos []tmdbVideo, language string) tmdbVideo {
+	var best tmdbVideo
+	score := -1
 	for _, v := range videos {
 		if v.Site != "YouTube" || v.Type != "Trailer" || !youtubeTrailerKey.MatchString(v.Key) {
 			continue
 		}
 		rank := 0
+		if v.Language == language && language != "" {
+			rank += 100
+		} else if v.Language == "en" {
+			rank += 10
+		}
 		if v.Official {
-			rank += 4
-		}
-		if v.Language == language {
-			rank += 2
-		}
-		if v.Language == "en" {
 			rank++
 		}
 		if rank > score {
-			best, score = v.Key, rank
+			best, score = v, rank
 		}
 	}
 	return best
+}
+
+func selectTrailer(videos []tmdbVideo, language string) string {
+	return preferredTrailer(videos, language).Key
 }
 
 type tmdbDetails struct {
@@ -141,8 +145,12 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 	values := req.URL.Query()
 	values.Set("append_to_response", "credits,similar,recommendations,videos")
 	values.Set("include_video_language", "en,fr,de,es,it,pt,nl,ja")
+	language := r.URL.Query().Get("language")
+	if personal, err := s.store.ProfileLanguage(r.Context(), session, unlock[0], time.Now()); err == nil && personal != "" {
+		language = personal
+	}
 	values.Set("include_adult", "false")
-	switch language := r.URL.Query().Get("language"); language {
+	switch language {
 	case "fr", "en", "de", "es", "it", "pt", "nl", "ja":
 		values.Set("language", language)
 	}
@@ -227,11 +235,13 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 	if details.Collection != nil {
 		collection = details.Collection.Name
 	}
+	trailer := preferredTrailer(details.Videos.Results, language)
 	writeJSON(w, 200, map[string]any{
 		"title": title, "original_title": original, "overview": details.Overview,
 		"tagline": details.Tagline, "runtime": runtime, "genres": genres, "studios": studios,
 		"backdrop_id": registerArtwork(details.BackdropPath, "w780", session.ID, unlock[0]),
-		"rating":      details.VoteAverage, "trailer_key": selectTrailer(details.Videos.Results, r.URL.Query().Get("language")),
+		"rating":      details.VoteAverage, "trailer_key": trailer.Key,
+		"trailer_language": trailer.Language,
 		"can_request": s.acquisitionAllowed(r.Context(), session, unlock[0], kind),
 		"collection":  collection, "cast": credits(details.Credits.Cast, 20, true),
 		"crew":    credits(details.Credits.Crew, 30, false),
