@@ -34,7 +34,7 @@ service EngineService {
   // Open a playback session. The streaming token (32 to 512 printable ASCII
   // characters) must then be sent on every HTTP request of the session, as
   // `?token=` or `Authorization: Bearer`. Sessions idle for 4 hours close.
-  // HLS uses H.264/AAC software encoding or video_codec=copy for compatible
+  // HLS uses H.264 or HEVC/AAC encoding or video_codec=copy for compatible
   // H.264 input. FAILED_PRECONDITION when processing is disabled or unavailable.
   rpc StartSession(StartSessionRequest) returns (StartSessionResponse);
 
