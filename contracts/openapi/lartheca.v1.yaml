@@ -1577,6 +1577,46 @@ paths:
         "429": { description: Connection test busy }
         "503": { description: Connection or vault unavailable }
 
+  /admin/integrations/{service}/options:
+    get:
+      tags: [system]
+      operationId: getIntegrationOptions
+      summary: Read available folders and quality profiles from a saved Radarr or Sonarr connection
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string, enum: [radarr, sonarr] }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Administrator-visible acquisition choices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [root_folders, quality_profiles]
+                properties:
+                  root_folders:
+                    type: array
+                    items: { type: string }
+                  quality_profiles:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: { type: integer, minimum: 1 }
+                        name: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "429": { description: Connection test busy }
+        "503": { description: Service unavailable }
+
   /admin/integrations/{service}/status:
     get:
       tags: [system]
