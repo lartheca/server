@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Automatic playback now selects SDR H.264 HLS with tone mapping for HDR sources when native Direct Play is incompatible and the client supports HLS, H.264 and AAC. HDR video is never copied through Direct Stream.
+
 - Explicit software HEVC HLS output using fragmented MP4, with authenticated initialization and media segments. HDR input is tone-mapped to SDR for transcoding; native Direct Play remains unchanged. GPU HEVC, Dolby Vision and HDR10+ validation are pending.
 
 - Runtime H.264 hardware encoder checks and operator-selectable GPU encoding for HLS; software selected when the requested accelerator is unavailable. Actual GPU deployments and runtime failure recovery require validation.

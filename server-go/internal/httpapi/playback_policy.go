@@ -55,11 +55,11 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 		opt.Mode="direct_play";opt.MaxHeight=0;opt.MaxBitrate=0
 		return opt,true
 	}
-	// The initial software pipeline produces SDR H.264 and AAC stereo.
-	// HDR conversion requires explicit tone mapping and is not supported yet.
-	if !processing || !c.HLS || video.GetHdr() ||
+	// The HLS pipeline produces SDR H.264 and AAC stereo, tone-mapping HDR input.
+	if !processing || !c.HLS ||
 		!slices.Contains(c.VideoCodecs,"h264") || !slices.Contains(c.AudioCodecs,"aac"){return opt,false}
-	if withinLimit && video.GetCodec()=="h264"{
+	// Direct Stream copies video and therefore cannot tone-map HDR.
+	if withinLimit && !video.GetHdr() && video.GetCodec()=="h264"{
 		opt.Mode="direct_stream";opt.MaxHeight=0;opt.MaxBitrate=0
 		return opt,true
 	}
