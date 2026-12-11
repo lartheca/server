@@ -25,6 +25,7 @@ type integrationInput struct {
 	AllowHTTP      bool   `json:"allow_private_http"`
 	EnableRequests bool   `json:"enable_requests"`
 	MaxResolution  int    `json:"max_resolution,omitempty"`
+	LanguagePolicy *downloadLanguagePolicy `json:"language_policy,omitempty"`
 }
 
 func knownIntegration(service string) bool {
@@ -114,7 +115,7 @@ func (in integrationInput) config(service string) (arrConfig, error) {
 		return arrConfig{}, errArrConfig
 	}
 	return arrConfig{service: service, base: base, key: in.Credential, root: in.Root, quality: in.Quality,
-		username: in.Username, client: integrationHTTP(base.Scheme == "http"), enableRequests: in.EnableRequests, automatic: true, maxResolution: in.MaxResolution}, nil
+		username: in.Username, client: integrationHTTP(base.Scheme == "http"), enableRequests: in.EnableRequests, automatic: true, maxResolution: in.MaxResolution, languagePolicy: in.downloadLanguages()}, nil
 }
 
 func integrationSecret(service string) string { return "integration:" + service }
@@ -231,6 +232,7 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 		// destination requires explicit reauthorization in Downloads.
 		in.EnableRequests = sameOrigin && saved.EnableRequests
 		in.MaxResolution = saved.MaxResolution
+		in.LanguagePolicy = saved.LanguagePolicy
 		if sameOrigin {
 			in.Root, in.Quality = saved.Root, saved.Quality
 		} else {
@@ -238,6 +240,7 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 		}
 	} else {
 		in.EnableRequests, in.Root, in.Quality, in.MaxResolution = false, "", 0, 0
+		in.LanguagePolicy = nil
 	}
 	cfg, err := in.config(service)
 	if err != nil {
