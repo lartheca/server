@@ -1152,6 +1152,9 @@ mod tests {
                     match child.try_wait() {
                         Ok(Some(status)) => {
                             *elapsed = started.elapsed().as_secs_f64();
+                            if status.success() && ready.is_none() && publish_playlist_if_ready(dir, options).await {
+                                *ready = Some(*elapsed);
+                            }
                             *result = Some(status.success());
                         }
                         Ok(None) if started.elapsed() > Duration::from_secs(240) => {
@@ -1246,7 +1249,7 @@ mod tests {
                                 "pix_fmt=yuv420p".into(), "color_space=bt709".into(),
                                 "color_transfer=bt709".into(), "color_primaries=bt709".into(),
                                 "color_range=tv".into()].iter()
-                                .all(|expected| metadata.lines().any(|line| line == expected))
+                                .all(|expected| metadata.lines().any(|line| line == expected.as_str()))
                         }
                         _ => false,
                     };
