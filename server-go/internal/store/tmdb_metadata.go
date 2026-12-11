@@ -78,3 +78,30 @@ func (s *Store) setTMDBMetadata(ctx context.Context, session DeviceSession, unlo
     if err == nil && n != 1 { return ErrLibraryNotFound }
     return err
 }
+
+// ListAutomaticTMDBCandidates exposes only visible ordinary top-level items
+// which have not already been linked or explicitly excluded by an admin.
+// A small bounded batch avoids monopolizing the provider or scan request.
+func (s *Store) ListAutomaticTMDBCandidates(ctx context.Context, session DeviceSession, unlock, libraryID string, now time.Time) ([]CatalogItem, error) {
+    args, err := catalogArgs(session, unlock, now)
+    if err != nil { return nil, err }
+    guard, err := providerAdminArgs(session, unlock, now)
+    if err != nil { return nil, err }
+    missing := "json_type(i.external_ids)='object' AND json_type(i.metadata)='object' AND json_type(i.external_ids,'$.tmdb') IS NULL AND json_type(i.metadata,'$.tmdb') IS NULL AND json_type(i.metadata,'$.tmdb_auto_disabled') IS NULL"
+    if s.dialect == Postgres {
+        missing = "jsonb_typeof(i.external_ids)='object' AND jsonb_typeof(i.metadata)='object' AND (i.external_ids->'tmdb') IS NULL AND (i.metadata->'tmdb') IS NULL AND (i.metadata->'tmdb_auto_disabled') IS NULL"
+    }
+    query := catalogItemSelect+" AND i.library_id=? AND i.parent_id IS NULL AND i.kind IN ('movie','series') AND i.year IS NOT NULL AND i.year BETWEEN 1888 AND 2100 AND "+missing+" AND "+providerAdminGuard+" ORDER BY i.updated_at DESC, i.id LIMIT 8"
+    args = append(args, libraryID)
+    args = append(args, guard...)
+    rows, err := s.db.QueryContext(ctx, s.q(query), args...)
+    if err != nil { return nil, err }
+    defer rows.Close()
+    items := make([]CatalogItem, 0, 8)
+    for rows.Next() {
+        item, err := readCatalogItem(rows)
+        if err != nil { return nil, err }
+        items = append(items, item)
+    }
+    return items, rows.Err()
+}
