@@ -80,8 +80,40 @@ func TestPrivateGrantHierarchy(t *testing.T) {
 		if a := get(otherUnlock); !a.ProfileAllowed || a.CanManage {
 			t.Fatalf("explicit secondary access: %+v", a)
 		}
+		if _, _, err := s.IssuePrivateUnlock(ctx, session, unlock, "main-pin-hash", now); err == nil {
+			t.Fatal("account permission alone issued private token")
+		}
+		if _, _, err := s.IssuePrivateUnlock(ctx, session, otherUnlock, "wrong", now); err == nil {
+			t.Fatal("wrong verified PIN hash accepted")
+		}
+		token, expiry, err := s.IssuePrivateUnlock(ctx, session, otherUnlock, "adult-pin", now)
+		if err != nil || expiry.Sub(now) != privateUnlockLifetime {
+			t.Fatalf("private unlock: %v %v", expiry, err)
+		}
+		if err := s.ResolvePrivateUnlock(ctx, session, otherUnlock, token, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ResolvePrivateUnlock(ctx, session, unlock, token, now); err == nil {
+			t.Fatal("private token transferable between profile unlocks")
+		}
+		if err := s.ResolvePrivateUnlock(ctx, session, otherUnlock, token, expiry); err == nil {
+			t.Fatal("expired private token accepted")
+		}
+		if err := s.RevokePrivateUnlock(ctx, session, otherUnlock, token); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ResolvePrivateUnlock(ctx, session, otherUnlock, token, now); err == nil {
+			t.Fatal("explicitly locked token accepted")
+		}
+		token, _, err = s.IssuePrivateUnlock(ctx, session, otherUnlock, "adult-pin", now)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := s.SetPrivateAccount(ctx, session, unlock, account.ID, false, now); err != nil {
 			t.Fatal(err)
+		}
+		if err := s.ResolvePrivateUnlock(ctx, session, otherUnlock, token, now); err == nil {
+			t.Fatal("account revocation did not invalidate private token")
 		}
 		if a := get(otherUnlock); a.ProfileAllowed || a.AccountAllowed {
 			t.Fatalf("revoked access survived: %+v", a)
