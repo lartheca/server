@@ -26,6 +26,9 @@ type automaticQualityItem struct {
 }
 
 type automaticQualityProfile struct {
+	Language *struct { ID int `json:"id"` } `json:"language"`
+	MinFormatScore int `json:"minFormatScore"`
+	FormatItems []acquisitionFormatScore `json:"formatItems"`
 	ID      int                    `json:"id"`
 	Cutoff  int                    `json:"cutoff"`
 	Upgrade bool                   `json:"upgradeAllowed"`
@@ -68,6 +71,10 @@ func qualityScore(item automaticQualityItem) (int, bool) {
 }
 
 func bestAcquisitionProfile(profiles []automaticQualityProfile, ceiling int) int {
+	return bestLanguageAcquisitionProfile(profiles, ceiling, "", 0, nil, defaultDownloadLanguagePolicy())
+}
+
+func bestLanguageAcquisitionProfile(profiles []automaticQualityProfile, ceiling int, service string, language int, formats map[int]map[int]bool, policy downloadLanguagePolicy) int {
 	bestID, bestRank := 0, int64(-1)
 	for _, profile := range profiles {
 		maximum, cutoff := 0, 0
@@ -90,6 +97,15 @@ func bestAcquisitionProfile(profiles []automaticQualityProfile, ceiling int) int
 		rank := int64(maximum)*100000 + int64(cutoff)
 		if profile.Upgrade {
 			rank++
+		}
+		languageRank, required, compatible := languageProfileRank(profile, service, language, formats, policy)
+		if !compatible || (policy.Required && !required) {
+			continue
+		}
+		if policy.Priority == "language" {
+			rank += int64(languageRank) * 1000000000000
+		} else {
+			rank = rank*4 + int64(languageRank)
 		}
 		if rank > bestRank || (rank == bestRank && profile.ID < bestID) {
 			bestID, bestRank = profile.ID, rank
@@ -175,7 +191,8 @@ func (cfg arrConfig) resolveAcquisitionDefaults(ctx context.Context, libraryPath
 		}
 	}
 	root := matchingAcquisitionRoot(roots, libraryPaths, configuredAcquisitionLocalPath(cfg.root, localRoot))
-	quality := bestAcquisitionProfile(profiles, cfg.maxResolution)
+	formats := cfg.acquisitionFormats(ctx)
+	quality := bestLanguageAcquisitionProfile(profiles, cfg.maxResolution, cfg.service, cfg.audioLanguage, formats, cfg.languagePolicy)
 	if root == "" || quality <= 0 {
 		return cfg, errArrConfig
 	}
@@ -217,12 +234,13 @@ func (s *Server) downloadPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, 200, map[string]any{"enabled": in.EnableRequests, "max_resolution": in.MaxResolution})
+		writeJSON(w, 200, map[string]any{"enabled": in.EnableRequests, "max_resolution": in.MaxResolution, "language_policy": in.downloadLanguages()})
 		return
 	}
 	var policy struct {
 		Enabled       *bool `json:"enabled"`
 		MaxResolution int   `json:"max_resolution"`
+		LanguagePolicy *downloadLanguagePolicy `json:"language_policy"`
 	}
 	if !decodeAccess(w, r, &policy) {
 		return
@@ -230,6 +248,13 @@ func (s *Server) downloadPolicy(w http.ResponseWriter, r *http.Request) {
 	if policy.Enabled == nil || (policy.MaxResolution != 0 && policy.MaxResolution != 2160 && policy.MaxResolution != 1080 && policy.MaxResolution != 720) {
 		writeProblem(w, 400, "Invalid download policy", "")
 		return
+	}
+	if policy.LanguagePolicy != nil {
+		if !policy.LanguagePolicy.valid() {
+			writeProblem(w, 400, "Invalid download language policy", "")
+			return
+		}
+		in.LanguagePolicy = policy.LanguagePolicy
 	}
 	in.EnableRequests, in.MaxResolution = *policy.Enabled, policy.MaxResolution
 	plain, err := json.Marshal(in)
