@@ -1639,6 +1639,20 @@ paths:
                 properties:
                   enabled: { type: boolean }
                   max_resolution: { type: integer, enum: [0, 720, 1080, 2160] }
+                  language_policy:
+                    type: object
+                    required: [audio, prefer_multi, required, priority, subtitles]
+                    properties:
+                      audio: { type: string, enum: [auto, en, fr, de, es, it, pt, nl, ja] }
+                      prefer_multi: { type: boolean }
+                      required: { type: boolean }
+                      priority: { type: string, enum: [resolution, language] }
+                      subtitles:
+                        type: array
+                        uniqueItems: true
+                        maxItems: 8
+                        items: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+                        description: Stored preferences; automatic subtitle retrieval is not implemented
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1660,6 +1674,20 @@ paths:
               properties:
                 enabled: { type: boolean }
                 max_resolution: { type: integer, enum: [0, 720, 1080, 2160] }
+                language_policy:
+                  type: object
+                  required: [audio, prefer_multi, required, priority, subtitles]
+                  properties:
+                    audio: { type: string, enum: [auto, en, fr, de, es, it, pt, nl, ja] }
+                    prefer_multi: { type: boolean }
+                    required: { type: boolean }
+                    priority: { type: string, enum: [resolution, language] }
+                    subtitles:
+                      type: array
+                      uniqueItems: true
+                      maxItems: 8
+                      items: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+                      description: Stored preferences; automatic subtitle retrieval is not implemented
       responses:
         "204": { description: Saved }
         "400": { $ref: "#/components/responses/BadRequest" }
