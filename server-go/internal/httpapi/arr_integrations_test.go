@@ -76,3 +76,34 @@ func TestTrailerSelection(t *testing.T) {
 		t.Fatal("teaser selected instead of trailer")
 	}
 }
+
+func TestTrailerPrefersRequestedLanguageOverOfficialFallback(t *testing.T) {
+	videos := []tmdbVideo{
+		{Site: "YouTube", Type: "Trailer", Key: "aaaaaaaaaaa", Official: true, Language: "en"},
+		{Site: "YouTube", Type: "Trailer", Key: "bbbbbbbbbbb", Language: "fr"},
+	}
+	if got := preferredTrailer(videos, "fr"); got.Key != "bbbbbbbbbbb" || got.Language != "fr" {
+		t.Fatalf("French preference ignored: %+v", got)
+	}
+	if got := preferredTrailer(videos, "ja"); got.Key != "aaaaaaaaaaa" || got.Language != "en" {
+		t.Fatalf("English fallback not selected: %+v", got)
+	}
+}
+
+func TestStoredAcquisitionRequiresExplicitConsentAndSettings(t *testing.T) {
+	t.Setenv("LARTHECA_ACQUISITIONS_ENABLED", "false")
+	in := integrationInput{URL: "http://127.0.0.1:7878", Credential: "test-key", Root: "/films", Quality: 1}
+	cfg, err := in.config("radarr")
+	if err != nil || cfg.canRequest() {
+		t.Fatalf("requests must be disabled by default: %v", err)
+	}
+	in.EnableRequests = true
+	cfg, err = in.config("radarr")
+	if err != nil || !cfg.canRequest() {
+		t.Fatalf("explicit consent with settings must enable requests: %v", err)
+	}
+	in.Root = ""
+	if _, err := in.config("radarr"); err == nil {
+		t.Fatal("enabled requests accepted without root folder")
+	}
+}
