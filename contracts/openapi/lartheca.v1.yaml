@@ -355,9 +355,12 @@ paths:
       tags: [libraries]
       operationId: scanManagedLibrary
       summary: Reconcile an enabled movie or series library with local storage
-      description: Synchronous bounded scan; unavailable roots are preserved and per-file errors are counted without disclosing paths.
+      description: Synchronous bounded scan; unavailable roots are preserved. When TMDB is configured, a bounded best-effort batch of ordinary unassociated films and series is matched by exact title and year. Manual choices are preserved.
       parameters:
         - { $ref: "#/components/parameters/LibraryId" }
+        - name: language
+          in: query
+          schema: { type: string, default: en, enum: [en, fr, de, es, it, pt, nl, ja] }
         - name: X-Lartheca-Profile-Unlock
           in: header
           required: true
@@ -377,6 +380,10 @@ paths:
                   missing: { type: integer, minimum: 0 }
                   skipped: { type: integer, minimum: 0 }
                   errors: { type: integer, minimum: 0 }
+                  tmdb_matched: { type: integer, minimum: 0 }
+                  tmdb_unmatched: { type: integer, minimum: 0 }
+                  tmdb_deferred: { type: integer, minimum: 0 }
+                  tmdb_errors: { type: integer, minimum: 0 }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
