@@ -265,3 +265,37 @@ func profileMutationResult(w http.ResponseWriter, err error) {
 		w.WriteHeader(204)
 	}
 }
+
+func (s *Server) profileLanguage(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.currentSession(w, r)
+	if !ok {
+		return
+	}
+	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
+	if r.Method == http.MethodGet {
+		language, err := s.store.ProfileLanguage(r.Context(), session, unlock, time.Now())
+		if err != nil {
+			profileMutationResult(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]string{"language": language})
+		return
+	}
+	var in struct {
+		Language *string `json:"language"`
+	}
+	if !decodeAccess(w, r, &in) {
+		return
+	}
+	if in.Language == nil {
+		writeProblem(w, 400, "Language required", "")
+		return
+	}
+	switch *in.Language {
+	case "", "en", "fr", "de", "es", "it", "pt", "nl", "ja":
+	default:
+		writeProblem(w, 400, "Unsupported language", "")
+		return
+	}
+	profileMutationResult(w, s.store.SetProfileLanguage(r.Context(), session, unlock, *in.Language, time.Now()))
+}
