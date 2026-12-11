@@ -80,6 +80,7 @@ func (s *Server) probeVideo(w http.ResponseWriter,r *http.Request){
 
 type playbackOptions struct {
 	Mode string `json:"mode"`
+	VideoCodec string `json:"video_codec"`
 	MaxHeight int32 `json:"max_height"`
 	MaxBitrate int64 `json:"max_bitrate_bps"`
 	Capabilities *playerCapabilities `json:"capabilities"`
@@ -96,6 +97,7 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 			writeProblem(w,400,"Invalid playback options","");return opt,false
 		}
 	}
+	if opt.VideoCodec!="" && (opt.Mode!="hls" || (opt.VideoCodec!="h264" && opt.VideoCodec!="hevc")){writeProblem(w,400,"Invalid output codec","");return opt,false}
 	if opt.Mode!="auto" && opt.Capabilities!=nil{writeProblem(w,400,"Capabilities require auto mode","");return opt,false}
 	switch opt.Mode{
 	case "auto":
@@ -151,6 +153,7 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 	if opt.Mode=="hls" || opt.Mode=="direct_stream"{
 		request.Mode=pb.PlaybackMode_PLAYBACK_MODE_HLS_TRANSCODE
 		request.VideoCodec="h264"
+		if opt.VideoCodec=="hevc"{request.VideoCodec="hevc"}
 		if opt.Mode=="direct_stream"{request.VideoCodec="copy"}
 		request.AudioCodec="aac"
 		request.MaxHeight=opt.MaxHeight
