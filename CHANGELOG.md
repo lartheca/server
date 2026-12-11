@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Accept legacy upload journals without an `indexed` field during native import, using the same false default as the Go recovery decoder. Preserve explicit boolean values and reject incompatible types; the original journals remain unchanged.
+
 - Fix native import on hosts where the Docker SQLite database cannot be opened read-only in WAL mode. Copy the stopped database and recovery sidecars into private writable staging, use Python's SQLite backup API there, validate and remap the copy, and report the failing stage. Regression fixture includes committed WAL data.
 
 - Fix Docker-to-native import of existing completed and pending upload journals: validate identifiers and canonical paths, copy records to the staging directory and remap their root/temp fields without modifying the source or media. Python 3 is required only when journals exist; malformed journals still prevent publication of the native copy.

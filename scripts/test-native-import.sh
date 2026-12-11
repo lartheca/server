@@ -82,13 +82,17 @@ import json
 import sys
 from pathlib import Path
 folder = Path(sys.argv[1])
-for i, state in enumerate(("complete", "pending"), 1):
+for i, state in enumerate(("complete", "pending", "complete", "complete"), 1):
     uid = f"00000000-0000-0000-0000-{i:012d}"
     record = dict(id=uid, library_id=uid, owner=uid, device=uid,
                   filename="a.mkv", size=10, offset=10 if i == 1 else 4,
                   state=state, indexed=i == 1, root="/media/Movies",
                   temp="/media/Movies/.lartheca-upload-" + uid + ".part",
                   digest="a" * 64, touched="2026-01-01T00:00:00Z")
+    if i == 3:
+        del record["indexed"]  # Legacy journal, before indexing state existed.
+    elif i == 4:
+        record["indexed"] = None  # Go treats null as the zero value.
     (folder / (uid + ".json")).write_text(json.dumps(record))
 PY
 import
@@ -111,8 +115,10 @@ for path in source.glob("*.json"):
     assert original["root"] == "/media/Movies"
     expected = dict(original, root=str(media / "Movies"),
                     temp=str(media / "Movies" / Path(original["temp"]).name))
+    if expected.get("indexed") is None:
+        expected["indexed"] = False
     assert actual == expected
-assert len(list(dest.glob("*.json"))) == 2
+assert len(list(dest.glob("*.json"))) == 4
 PY
 reject
 [ "$(sqlite3 "$copied" 'SELECT path FROM media_files;')" = "$media/Movies/a.mkv" ]

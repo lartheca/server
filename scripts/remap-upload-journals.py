@@ -24,8 +24,13 @@ def remap(record, journal_id, media):
     state = record.get("state")
     if state not in ("pending", "complete") or (state == "complete" and offset != size):
         raise ValueError("invalid upload state")
-    if type(record.get("indexed")) is not bool:
-        raise ValueError("invalid indexing state")
+    # Older journals predate the indexed field. Go decodes absent/null
+    # booleans as false in a fresh uploadRecord. Preserve that behavior;
+    # never assume that an old completed upload was already indexed.
+    if record.get("indexed") is None:
+        record["indexed"] = False
+    elif type(record["indexed"]) is not bool:
+        raise ValueError("invalid indexing state (expected a boolean)")
     name = record.get("filename")
     if not isinstance(name, str) or not name or name in (".", "..") or any(c in name for c in "/\\:") or any(ord(c) < 32 for c in name):
         raise ValueError("invalid media filename")
