@@ -241,14 +241,22 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 	}
 	trailer := preferredTrailer(details.Videos.Results, language)
 	writeJSON(w, 200, map[string]any{
-		"title": title, "original_title": original, "overview": details.Overview,
-		"tagline": details.Tagline, "runtime": runtime, "genres": genres, "studios": studios,
-		"backdrop_id": registerArtwork(details.BackdropPath, "w780", session.ID, unlock[0]),
-		"rating":      details.VoteAverage, "trailer_key": trailer.Key,
+		"title":            title,
+		"original_title":   original,
+		"overview":         details.Overview,
+		"tagline":          details.Tagline,
+		"runtime":          runtime,
+		"genres":           genres,
+		"studios":          studios,
+		"backdrop_id":      registerArtwork(details.BackdropPath, "w780", session.ID, unlock[0]),
+		"rating":           details.VoteAverage,
+		"trailer_key":      trailer.Key,
 		"trailer_language": trailer.Language,
-		"can_request": s.acquisitionAllowed(r.Context(), session, unlock[0], kind),
-		"collection":  collection, "cast": credits(details.Credits.Cast, 20, true),
-		"crew":    credits(details.Credits.Crew, 30, false),
-		"similar": related(details.Similar), "recommendations": related(details.Recommendations),
+		"can_request":      s.acquisitionAllowed(r.Context(), session, unlock[0], kind),
+		"collection":       collection,
+		"cast":             credits(details.Credits.Cast, 20, true),
+		"crew":             credits(details.Credits.Crew, 30, false),
+		"similar":          related(details.Similar),
+		"recommendations":  related(details.Recommendations),
 	})
 }
