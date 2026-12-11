@@ -566,6 +566,10 @@ paths:
                   original_title: { type: string }
                   tagline: { type: string }
                   runtime: { type: integer }
+                  backdrop_id: { type: string }
+                  rating: { type: number }
+                  trailer_key: { type: string, description: Validated YouTube video identifier or empty string }
+                  can_request: { type: boolean, description: Administrator request capability for the configured acquisition service }
                   genres: { type: array, items: { type: string } }
                   studios: { type: array, items: { type: string } }
                   collection: { type: string }
@@ -1412,6 +1416,115 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/integrations/{service}/status:
+    get:
+      tags: [system]
+      operationId: getArrIntegrationStatus
+      summary: Test an operator-configured integration without returning secrets
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string, enum: [prowlarr, sonarr, radarr] }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Configuration and connection status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, connected, can_request]
+                properties:
+                  configured: { type: boolean }
+                  connected: { type: boolean }
+                  can_request: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+
+  /acquisition/{kind}/{tmdbId}:
+    parameters:
+      - name: kind
+        in: path
+        required: true
+        schema: { type: string, enum: [movie, series] }
+      - name: tmdbId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1, maximum: 2147483647 }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [media]
+      operationId: getAcquisitionStatus
+      summary: Read administrator acquisition status without starting a search
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Service or local catalogue status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [not_managed, already_managed, file_present, already_available] }
+                  service: { type: string, enum: [radarr, sonarr] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Provider identity unavailable }
+        "429": { description: Acquisition service busy }
+        "503": { description: Service unavailable }
+    post:
+      tags: [media]
+      operationId: submitAcquisition
+      summary: Submit an explicitly authorized administrator acquisition to the configured service
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorized]
+              properties:
+                authorized: { type: boolean, enum: [true] }
+      responses:
+        "200":
+          description: Title already present or managed without mutation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [already_managed, already_available] }
+                  service: { type: string, enum: [radarr, sonarr] }
+        "201":
+          description: Request accepted by the service, not a confirmed completed download
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, enum: [submitted] }
+                  service: { type: string, enum: [radarr, sonarr] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Provider identity unavailable or ambiguous }
+        "429": { description: Acquisition busy }
+        "503": { description: Service unavailable or mutation outcome unconfirmed }
 
   /home:
     get:
