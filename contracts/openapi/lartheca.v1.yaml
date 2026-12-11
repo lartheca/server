@@ -1163,6 +1163,116 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /admin/accounts/{accountId}/private-access:
+    parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getPrivateAccountGrant
+      summary: Read a private account authorization as server administrator
+      responses:
+        "200":
+          description: Current account authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [auth]
+      operationId: setPrivateAccountGrant
+      summary: Grant or revoke account private access; revocation removes delegated grants
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowed]
+              properties:
+                allowed: { type: boolean }
+      responses:
+        "200":
+          description: Current account authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /profile/private-access:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getPrivateAccess
+      summary: Read the current profile authorization and delegation capability
+      responses:
+        "200":
+          description: Private access permission state, not content availability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account_allowed, profile_allowed, can_manage]
+                properties:
+                  account_allowed: { type: boolean }
+                  profile_allowed: { type: boolean }
+                  can_manage: { type: boolean }
+                  profiles:
+                    type: array
+                    items: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /profiles/{profileId}/private-access:
+    parameters:
+      - name: profileId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    put:
+      tags: [auth]
+      operationId: setPrivateProfileGrant
+      summary: Allow or revoke an eligible profile from the authorized main profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowed]
+              properties:
+                allowed: { type: boolean }
+      responses:
+        "204": { description: Permission saved }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
   /profile/home-preferences:
     parameters:
       - name: X-Lartheca-Profile-Unlock
@@ -1682,7 +1792,7 @@ paths:
       - name: service
         in: path
         required: true
-        schema: { type: string, enum: [radarr, sonarr] }
+        schema: { type: string, enum: [radarr, sonarr, whisparr] }
       - name: X-Lartheca-Profile-Unlock
         in: header
         required: true
