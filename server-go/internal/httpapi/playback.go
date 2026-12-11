@@ -85,6 +85,7 @@ type playbackOptions struct {
 	Mode string `json:"mode"`
 	VideoCodec string `json:"video_codec"`
 	AudioStreamIndex *int32 `json:"audio_stream_index"`
+	StartPositionMs int64 `json:"start_position_ms"`
 	MaxHeight int32 `json:"max_height"`
 	MaxBitrate int64 `json:"max_bitrate_bps"`
 	Capabilities *playerCapabilities `json:"capabilities"`
@@ -100,6 +101,10 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 		if err:=dec.Decode(&opt);err!=nil || dec.Decode(new(any))!=io.EOF{
 			writeProblem(w,400,"Invalid playback options","");return opt,false
 		}
+	}
+	if opt.StartPositionMs < 0 || opt.StartPositionMs > 0 && opt.Mode != "hls" && opt.Mode != "auto" {
+		writeProblem(w, 400, "Invalid playback start position", "")
+		return opt, false
 	}
 	if opt.AudioStreamIndex != nil && (*opt.AudioStreamIndex < 0 || *opt.AudioStreamIndex == 2147483647 || opt.Mode == "direct_play") {
 		writeProblem(w, 400, "Invalid audio stream index", "")
@@ -167,14 +172,15 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 		if opt.AudioStreamIndex != nil {
 			request.AudioStreamIndex = *opt.AudioStreamIndex + 1
 		}
+		request.StartPositionMs = opt.StartPositionMs
 		request.MaxHeight=opt.MaxHeight
 		request.MaxBitrateBps=opt.MaxBitrate
 		suffix="/index.m3u8"
 	}
 	result,err:=client.StartSession(ctx,request)
 	if err != nil {
-		if opt.AudioStreamIndex != nil && status.Code(err) == codes.InvalidArgument {
-			writeProblem(w, 422, "Requested audio track unavailable", "")
+		if (opt.AudioStreamIndex != nil || opt.StartPositionMs > 0) && status.Code(err) == codes.InvalidArgument {
+			writeProblem(w, 422, "Requested playback options unavailable", "")
 			return
 		}
 		writeProblem(w, 503, "Playback engine unavailable", "")

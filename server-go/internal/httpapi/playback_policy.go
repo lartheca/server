@@ -39,6 +39,7 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 		switch track.GetKind(){
 		case pb.StreamKind_STREAM_KIND_VIDEO:
 			if !selectedAudioFound { return opt, false }
+	if opt.StartPositionMs > 0 && (info.GetDurationMs() <= 0 || opt.StartPositionMs >= info.GetDurationMs()) { return opt, false }
 	if video==nil{video=track}
 		case pb.StreamKind_STREAM_KIND_AUDIO:
 			if opt.AudioStreamIndex != nil && track.GetIndex() == *opt.AudioStreamIndex {
@@ -55,7 +56,7 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 	}
 	withinLimit:=height<=c.MaxHeight && (opt.MaxHeight==0 || height<=opt.MaxHeight) &&
 		(opt.MaxBitrate==0 || originalBitrate>0 && originalBitrate<=float64(opt.MaxBitrate))
-	if opt.AudioStreamIndex == nil && withinLimit && (!video.GetHdr() || c.HDR) && audioCompatible &&
+	if opt.StartPositionMs == 0 && opt.AudioStreamIndex == nil && withinLimit && (!video.GetHdr() || c.HDR) && audioCompatible &&
 		slices.Contains(c.Containers,info.GetContainer()) && slices.Contains(c.VideoCodecs,video.GetCodec()){
 		opt.Mode="direct_play";opt.MaxHeight=0;opt.MaxBitrate=0
 		return opt,true
@@ -64,7 +65,7 @@ func choosePlayback(opt playbackOptions, info *pb.ProbeResponse, processing bool
 	if !processing || !c.HLS ||
 		!slices.Contains(c.VideoCodecs,"h264") || !slices.Contains(c.AudioCodecs,"aac"){return opt,false}
 	// Direct Stream copies video and therefore cannot tone-map HDR.
-	if withinLimit && !video.GetHdr() && video.GetCodec()=="h264"{
+	if opt.StartPositionMs == 0 && withinLimit && !video.GetHdr() && video.GetCodec()=="h264"{
 		opt.Mode="direct_stream";opt.MaxHeight=0;opt.MaxBitrate=0
 		return opt,true
 	}

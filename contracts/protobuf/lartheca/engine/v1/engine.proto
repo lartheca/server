@@ -116,6 +116,8 @@ message StartSessionRequest {
   string audio_codec = 5;
   int32 max_height = 6;
   int64 max_bitrate_bps = 7;
+  // Nonzero offsets require encoded HLS (not video_codec=copy).
+  // Measured in milliseconds from the beginning of the source.
   int64 start_position_ms = 8;
   // HLS only: 0 selects the first audio track (legacy default); positive
   // values encode the absolute FFprobe stream index plus one.

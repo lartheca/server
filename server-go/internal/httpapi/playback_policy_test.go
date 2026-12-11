@@ -69,3 +69,23 @@ func TestAutoHonorsSelectedAudio(t *testing.T) {
         t.Fatal("video stream cannot be selected as audio")
     }
 }
+
+func TestAutoStartPositionRequiresTranscode(t *testing.T) {
+    opt := playbackOptions{Mode: "auto", StartPositionMs: 2000, Capabilities: &playerCapabilities{
+        Containers: []string{"mov"}, VideoCodecs: []string{"h264"}, AudioCodecs: []string{"aac"},
+        MaxHeight: 1080, HLS: true,
+    }}
+    info := &pb.ProbeResponse{Container: "mov", DurationMs: 10000, Streams: []*pb.Stream{
+        {Kind: pb.StreamKind_STREAM_KIND_VIDEO, Codec: "h264", Height: 720},
+    }}
+    if got, ok := choosePlayback(opt, info, true); !ok || got.Mode != "hls" || got.StartPositionMs != 2000 {
+        t.Fatalf("offset must be honored by encoded HLS: %+v, %v", got, ok)
+    }
+    if _, ok := choosePlayback(opt, info, false); ok {
+        t.Fatal("cannot honor server-side offset without processing")
+    }
+    opt.StartPositionMs = 10000
+    if _, ok := choosePlayback(opt, info, true); ok {
+        t.Fatal("offset at end of source must be rejected")
+    }
+}

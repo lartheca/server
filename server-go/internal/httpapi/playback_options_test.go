@@ -49,3 +49,23 @@ func TestPlaybackAudioIndex(t *testing.T) {
         }
     }
 }
+
+func TestPlaybackStartPosition(t *testing.T) {
+    for _, tc := range []struct {
+        body string
+        ok bool
+        want int64
+    }{
+        {`{"mode":"hls","start_position_ms":12345}`, true, 12345},
+        {`{"mode":"hls","start_position_ms":0}`, true, 0},
+        {`{"mode":"hls","start_position_ms":-1}`, false, 0},
+        {`{"mode":"direct_stream","start_position_ms":1000}`, false, 0},
+        {`{"mode":"direct_play","start_position_ms":1000}`, false, 0},
+    } {
+        w := httptest.NewRecorder()
+        got, ok := readPlaybackOptions(w, httptest.NewRequest("POST", "/playback", strings.NewReader(tc.body)))
+        if ok != tc.ok || ok && got.StartPositionMs != tc.want {
+            t.Fatalf("%s: got %+v, %v", tc.body, got, ok)
+        }
+    }
+}

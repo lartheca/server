@@ -86,6 +86,7 @@ paths:
               properties:
                 mode: { type: string, enum: [direct_play, direct_stream, hls, auto], default: direct_play }
                 video_codec: { type: string, enum: [h264, hevc], default: h264, description: Explicit HLS output codec. HEVC uses fragmented MP4. }
+                start_position_ms: { type: integer, format: int64, minimum: 0, default: 0, description: Start transcoding at this offset in milliseconds. Nonzero offsets require hls or auto with transcoding; Direct Play seeking is handled by the player. }
                 audio_stream_index: { type: integer, minimum: 0, maximum: 2147483646, description: Absolute audio stream index returned by probe. Supported in direct_stream, hls and auto; omitted selects the first audio track. Auto uses HLS to honor explicit selection. }
                 capabilities:
                   type: object
@@ -116,7 +117,7 @@ paths:
                   mode: { type: string, enum: [direct_play, direct_stream, hls] }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "422": { description: No compatible playback mode or requested audio track is unavailable }
+        "422": { description: No compatible playback mode or requested audio track or start position is unavailable }
         "503": { description: Playback engine unavailable }
   /media/{itemId}/probe:
     get:

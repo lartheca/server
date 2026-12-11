@@ -113,13 +113,14 @@ impl EngineService for Engine {
         let id = match mode {
             Mode::DirectPlay => self.sessions.open(req.streaming_token, path, mode).await,
             Mode::Hls => {
-                if req.start_position_ms != 0 || !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy")
+                if !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy")
                     || !matches!(req.audio_codec.as_str(), "" | "aac") {
                     return Err(Status::invalid_argument("unsupported HLS options"));
                 }
                 let copy_video = req.video_codec == "copy";
                 let info = probe::probe(&self.cfg.ffprobe, &path).await.map_err(probe_status)?;
                 let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
+                validate_start_position(req.start_position_ms, info.duration_ms, copy_video)?;
                 let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
                 let tone_map = first.is_some_and(|s| s.hdr);
                 let hevc = req.video_codec == "hevc";
@@ -145,6 +146,7 @@ impl EngineService for Engine {
                     hevc,
                     tone_map,
                     audio_stream_index,
+                    start_position_ms: req.start_position_ms,
                 };
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
@@ -208,6 +210,13 @@ impl EngineService for Engine {
             ticket: t.encode_string(),
         }))
     }
+}
+
+fn validate_start_position(position: i64, duration: i64, copy_video: bool) -> Result<(), Status> {
+    if position < 0 || position > 0 && (copy_video || duration <= 0 || position >= duration) {
+        return Err(Status::invalid_argument("invalid HLS start position"));
+    }
+    Ok(())
 }
 
 fn selected_audio_index(encoded: i32, info: &ProbeResponse) -> Result<Option<i32>, Status> {
@@ -350,6 +359,18 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code(), Code::InvalidArgument);
         assert!(!err.message().contains(good), "{}", err.message());
+    }
+
+    #[test]
+    fn start_position_requires_encoded_hls_and_known_duration() {
+        assert!(validate_start_position(0, 0, true).is_ok());
+        assert!(validate_start_position(1999, 2000, false).is_ok());
+        for (position, duration, copy_video) in [
+            (-1, 2000, false), (2000, 2000, false),
+            (1, 0, false), (1, 2000, true),
+        ] {
+            assert_eq!(validate_start_position(position, duration, copy_video).unwrap_err().code(), Code::InvalidArgument);
+        }
     }
 
     #[test]

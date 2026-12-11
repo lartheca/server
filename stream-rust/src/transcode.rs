@@ -35,6 +35,7 @@ pub struct HlsOptions {
     pub hevc: bool,
     pub tone_map: bool,
     pub audio_stream_index: Option<i32>,
+    pub start_position_ms: i64,
 }
 
 pub async fn start(
@@ -166,7 +167,7 @@ async fn clear_output(dir: &Path) -> std::io::Result<()> {
 }
 
 fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
-    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map, audio_stream_index } = options;
+    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map, audio_stream_index, start_position_ms } = options;
     let mut command = Command::new("ffmpeg");
     command
         .kill_on_drop(true)
@@ -176,6 +177,10 @@ fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
     if !copy_video { encoder.init(&mut command); }
     let audio_map = audio_stream_index.map_or_else(|| "0:a:0?".to_string(), |index| format!("0:{index}"));
+    if start_position_ms > 0 {
+        // FFmpeg input seeking is accurate when decoding and re-encoding.
+        command.arg("-ss").arg(format!("{}.{:03}", start_position_ms / 1000, start_position_ms % 1000));
+    }
     command.arg("-i").arg(input)
         .args(["-map", "0:V:0", "-map"])
         .arg(audio_map)
@@ -255,7 +260,7 @@ mod tests {
     async fn fallback_discards_partial_output_before_publication() {
         let options = HlsOptions {
             height: 360, bitrate: 800_000, copy_video: false,
-            encoder: crate::hardware::Encoder::Nvenc, hevc: true, tone_map: false, audio_stream_index: None,
+            encoder: crate::hardware::Encoder::Nvenc, hevc: true, tone_map: false, audio_stream_index: None, start_position_ms: 0,
         };
         assert!(can_retry_in_software(options, false));
         assert!(!can_retry_in_software(options, true));
@@ -315,7 +320,7 @@ mod tests {
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
                 encoder: crate::hardware::Encoder::Software, hevc: false,
-                tone_map: true, audio_stream_index: None,
+                tone_map: true, audio_stream_index: None, start_position_ms: 0,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
                 hls_command(&input, &dir, options).status()).await.unwrap().unwrap();
@@ -336,12 +341,16 @@ mod tests {
         for encoder in [crate::hardware::Encoder::Software, crate::hardware::Encoder::Nvenc] {
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder, hevc: true, tone_map: false, audio_stream_index: Some(4),
+                encoder, hevc: true, tone_map: false, audio_stream_index: Some(4), start_position_ms: 12345,
             };
             let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
             let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
             assert!(args.iter().any(|arg| arg == "0:V:0"));
             assert!(args.iter().any(|arg| arg == "0:4"));
+            let seek = args.iter().position(|arg| arg == "-ss").unwrap();
+            let input = args.iter().position(|arg| arg == "-i").unwrap();
+            assert_eq!(args[seek + 1], "12.345");
+            assert!(seek < input);
             assert!(args.iter().any(|arg| arg == "hvc1"));
             assert!(args.iter().any(|arg| arg == "fmp4"));
             assert_eq!(args.iter().any(|arg| arg == "-x265-params"), encoder == crate::hardware::Encoder::Software);
@@ -366,7 +375,7 @@ mod tests {
             tokio::fs::create_dir(&dir).await.unwrap();
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder: crate::hardware::Encoder::Software, hevc, tone_map: false, audio_stream_index: None,
+                encoder: crate::hardware::Encoder::Software, hevc, tone_map: false, audio_stream_index: None, start_position_ms: 0,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
                 hls_command(&input, &dir, options).status()).await.unwrap().unwrap();

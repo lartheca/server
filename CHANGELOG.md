@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Encoded HLS sessions can start at a requested source offset in milliseconds, including automatic playback mode. Nonzero offsets are validated against the probed duration and use accurate FFmpeg input seeking; remux and Direct Play remain client-seek paths. Persistent profile progress is not part of this change.
+
 - HDR-to-SDR transcoding can use the selected hardware encoder after CPU tone mapping. VAAPI/QSV upload NV12 frames, while NVENC/VideoToolbox accept NV12 in system memory. Startup failures still retry in software. Added PQ and HLG software HLS color metadata regression tests; full GPU tone mapping remains pending.
 
 - Playback accepts an optional absolute audio stream index from the probe response in HLS, Direct Stream and automatic mode. The engine validates the selected stream before encoding AAC; omitting the index retains the first-track default. Direct Play leaves audio selection to the player.
