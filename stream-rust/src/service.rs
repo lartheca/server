@@ -23,6 +23,7 @@ pub struct Engine {
     sessions: Sessions,
     endpoint: Endpoint,
     transcode_slots: Arc<Semaphore>,
+    hardware: tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>,
 }
 
 impl Engine {
@@ -32,6 +33,7 @@ impl Engine {
             sessions,
             endpoint,
             transcode_slots: Arc::new(Semaphore::new(1)),
+            hardware: tokio::sync::OnceCell::new(),
         }
     }
 }
@@ -62,8 +64,7 @@ impl EngineService for Engine {
             version: env!("CARGO_PKG_VERSION").to_string(),
             ffmpeg_available: ffmpeg_available().await,
             transcoding_enabled: self.cfg.transcoding_enabled,
-            // Hardware detection lands with the transcoding pipeline.
-            hardware_accels: Vec::new(),
+            hardware_accels: self.hardware.get().into_iter().flatten().filter_map(|e| e.accel()).map(|e| e as i32).collect(),
         }))
     }
 
@@ -122,8 +123,15 @@ impl EngineService for Engine {
                         return Err(Status::failed_precondition("Direct Stream requires compatible SDR H.264 video"));
                     }
                 }
+                let policy = std::env::var("LARTHECA_HARDWARE_ACCEL").unwrap_or_else(|_| "auto".into());
+                let encoder = if copy_video || policy == "software" {
+                    crate::hardware::Encoder::Software
+                } else {
+                    let available = self.hardware.get_or_init(crate::hardware::detect).await;
+                    crate::hardware::select(available, &policy)
+                };
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path,
-                    req.max_height, req.max_bitrate_bps, copy_video).await
+                    req.max_height, req.max_bitrate_bps, copy_video, encoder).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
                 self.sessions.open_hls(req.streaming_token, path, job).await
             }
