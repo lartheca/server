@@ -38,6 +38,19 @@ impl std::error::Error for ProbeError {}
 
 /// Runs FFprobe on an already validated path (see `media_path::resolve`).
 pub async fn probe(ffprobe: &Path, file: &Path) -> Result<ProbeResponse, ProbeError> {
+    probe_with_hdr(ffprobe, file).await.map(|(response, _)| response)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HdrDetails {
+    pub pq: bool,
+    pub hlg: bool,
+    pub mastering: bool,
+    pub dolby_vision: bool,
+    pub hdr10_plus: bool,
+}
+
+pub async fn probe_with_hdr(ffprobe: &Path, file: &Path) -> Result<(ProbeResponse, HdrDetails), ProbeError> {
     let mut cmd = tokio::process::Command::new(ffprobe);
     cmd.args([
         "-v",
@@ -68,7 +81,7 @@ pub async fn probe(ffprobe: &Path, file: &Path) -> Result<ProbeResponse, ProbeEr
             msg
         }));
     }
-    parse(&out.stdout)
+    parse_with_hdr(&out.stdout)
 }
 
 // --- FFprobe JSON ------------------------------------------------------------
@@ -97,9 +110,16 @@ struct RawStream {
     channels: Option<i32>,
     color_transfer: Option<String>,
     #[serde(default)]
+    side_data_list: Vec<SideData>,
+    #[serde(default)]
     disposition: Disposition,
     #[serde(default)]
     tags: Tags,
+}
+
+#[derive(Deserialize)]
+struct SideData {
+    side_data_type: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -118,8 +138,25 @@ struct Tags {
     title: Option<String>,
 }
 
+#[cfg(test)]
 pub fn parse(json: &[u8]) -> Result<ProbeResponse, ProbeError> {
+    parse_with_hdr(json).map(|(response, _)| response)
+}
+
+fn parse_with_hdr(json: &[u8]) -> Result<(ProbeResponse, HdrDetails), ProbeError> {
     let out: Output = serde_json::from_slice(json).map_err(ProbeError::Parse)?;
+    let hdr_details = out.streams.iter().find(|s| s.codec_type.as_deref() == Some("video")
+        && s.disposition.attached_pic != 1).map(|s| {
+        let has = |needle: &str| s.side_data_list.iter().any(|d|
+            d.side_data_type.as_deref().is_some_and(|kind| kind.to_ascii_lowercase().contains(needle)));
+        HdrDetails {
+            pq: s.color_transfer.as_deref() == Some("smpte2084"),
+            hlg: s.color_transfer.as_deref() == Some("arib-std-b67"),
+            mastering: has("mastering display"),
+            dolby_vision: has("dovi") || has("dolby vision"),
+            hdr10_plus: has("2094-40") || has("hdr10+"),
+        }
+    }).unwrap_or_default();
     let format = out.format.unwrap_or(RawFormat {
         format_name: None,
         duration: None,
@@ -158,7 +195,7 @@ pub fn parse(json: &[u8]) -> Result<ProbeResponse, ProbeError> {
         })
         .collect();
 
-    Ok(ProbeResponse {
+    Ok((ProbeResponse {
         // FFprobe lists aliases ("matroska,webm"); the first is the canonical one.
         container: format
             .format_name
@@ -173,7 +210,7 @@ pub fn parse(json: &[u8]) -> Result<ProbeResponse, ProbeError> {
             .unwrap_or(0),
         size_bytes: format.size.and_then(|s| s.parse().ok()).unwrap_or(0),
         streams,
-    })
+    }, hdr_details))
 }
 
 #[cfg(test)]
@@ -225,6 +262,18 @@ mod tests {
         let s = &r.streams[3];
         assert_eq!(s.kind, StreamKind::Subtitle as i32);
         assert!(s.is_forced);
+    }
+
+    #[test]
+    fn hdr_details_are_taken_from_playable_video_not_cover_art() {
+        let (_, hdr) = parse_with_hdr(br#"{"streams":[
+            {"index":0,"codec_type":"video","disposition":{"attached_pic":1},"color_transfer":"arib-std-b67"},
+            {"index":1,"codec_type":"video","color_transfer":"smpte2084","side_data_list":[
+                {"side_data_type":"Mastering display metadata"},
+                {"side_data_type":"DOVI configuration record"},
+                {"side_data_type":"HDR Dynamic Metadata SMPTE2094-40"}]}]}"#).unwrap();
+        assert!(hdr.pq && hdr.mastering && hdr.dolby_vision && hdr.hdr10_plus);
+        assert!(!hdr.hlg);
     }
 
     #[test]

@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 use crate::pb::HardwareAccel;
+use crate::probe::HdrDetails;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoder {
@@ -41,6 +42,39 @@ impl Encoder {
                     "-init_hw_device", "qsv=qs@va", "-filter_hw_device", "qs"]);
             }
             _ => {}
+        }
+    }
+
+    // Native VAAPI/QSV HDR VPP is limited to PQ with known mastering
+    // metadata. NVIDIA uses an explicitly GPU-class OpenCL device.
+    pub fn supports_tone_map(self, hdr: HdrDetails) -> bool {
+        if hdr.dolby_vision || hdr.hdr10_plus {
+            return false;
+        }
+        match self {
+            Self::Vaapi | Self::Qsv => hdr.pq && hdr.mastering,
+            Self::Nvenc => hdr.pq || hdr.hlg,
+            _ => false,
+        }
+    }
+
+    pub fn init_pipeline(self, cmd: &mut Command, gpu_tone_map: bool) {
+        self.init(cmd);
+        if gpu_tone_map && self == Self::Nvenc {
+            cmd.args(["-init_hw_device", "opencl=tm:,device_type=gpu,device_vendor=NVIDIA",
+                "-filter_hw_device", "tm"]);
+        }
+    }
+
+    pub fn tone_map_filter(self, scale: &str) -> Option<String> {
+        // Scale in the existing software decoder path before uploading
+        // 10-bit frames; the dynamic-range conversion itself runs on GPU.
+        let prefix = format!("{scale},format=p010le,hwupload");
+        match self {
+            Self::Vaapi => Some(format!("{prefix},tonemap_vaapi=format=nv12:p=bt709:t=bt709:m=bt709")),
+            Self::Qsv => Some(format!("{prefix},vpp_qsv=tonemap=1:format=nv12:out_color_matrix=bt709:out_color_primaries=bt709:out_color_transfer=bt709:out_range=tv")),
+            Self::Nvenc => Some(format!("{prefix},tonemap_opencl=tonemap=hable:desat=2:format=nv12:p=bt709:t=bt709:m=bt709:r=tv,hwdownload,format=nv12")),
+            _ => None,
         }
     }
 
@@ -122,6 +156,19 @@ mod tests {
             assert_eq!(encoder.codec(false), h264);
             assert_eq!(encoder.codec(true), hevc);
         }
+    }
+
+    #[test]
+    fn hdr_vpp_requires_compatible_metadata_and_device() {
+        let pq = HdrDetails { pq: true, mastering: true, ..Default::default() };
+        let hlg = HdrDetails { hlg: true, ..Default::default() };
+        assert!(Encoder::Vaapi.supports_tone_map(pq));
+        assert!(Encoder::Qsv.supports_tone_map(pq));
+        assert!(Encoder::Nvenc.supports_tone_map(hlg));
+        assert!(!Encoder::Qsv.supports_tone_map(hlg));
+        assert!(!Encoder::Vaapi.supports_tone_map(HdrDetails { mastering: false, ..pq }));
+        assert!(!Encoder::Nvenc.supports_tone_map(HdrDetails { dolby_vision: true, ..pq }));
+        assert!(!Encoder::Software.supports_tone_map(pq));
     }
 
     #[test]

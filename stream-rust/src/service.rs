@@ -118,7 +118,7 @@ impl EngineService for Engine {
                     return Err(Status::invalid_argument("unsupported HLS options"));
                 }
                 let copy_video = req.video_codec == "copy";
-                let info = probe::probe(&self.cfg.ffprobe, &path).await.map_err(probe_status)?;
+                let (info, hdr_details) = probe::probe_with_hdr(&self.cfg.ffprobe, &path).await.map_err(probe_status)?;
                 let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
                 validate_start_position(req.start_position_ms, info.duration_ms, copy_video)?;
                 let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
@@ -143,6 +143,11 @@ impl EngineService for Engine {
                     let available = cache.get_or_init(|| crate::hardware::detect(hevc)).await;
                     crate::hardware::select(available, &policy)
                 };
+                // GPU tone mapping is opt-in until validated on real devices.
+                // Unknown metadata and unsupported backends use the CPU path.
+                let gpu_tone_map = tone_map
+                    && std::env::var("LARTHECA_GPU_TONE_MAPPING").as_deref() == Ok("true")
+                    && encoder.supports_tone_map(hdr_details);
                 let options = crate::transcode::HlsOptions {
                     height: req.max_height,
                     bitrate: req.max_bitrate_bps,
@@ -151,6 +156,7 @@ impl EngineService for Engine {
                     hevc,
                     adaptive,
                     tone_map,
+                    gpu_tone_map,
                     audio_stream_index,
                     subtitle_stream_index,
                     start_position_ms: req.start_position_ms,
