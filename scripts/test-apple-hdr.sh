@@ -17,12 +17,38 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 ffmpeg -version | sed -n '1p'
 filters="$(ffmpeg -hide_banner -filters 2>/dev/null)"
-for filter in scale_vt zscale tonemap; do
-    if ! printf '%s\n' "$filters" | awk -v name="$filter" '$2 == name { found=1 } END { exit !found }'; then
-        echo "FFmpeg lacks required filter: $filter" >&2
-        exit 1
+has_filter() {
+    printf '%s\n' "$filters" | awk -v name="$1" '$2 == name { found=1 } END { exit !found }'
+}
+
+requested="${LARTHECA_TEST_HDR_PIPELINE:-both}"
+case "$requested" in
+    both) pipelines=(gpu hybrid) ;;
+    gpu|hybrid) pipelines=("$requested") ;;
+    *) echo "LARTHECA_TEST_HDR_PIPELINE must be both, gpu or hybrid." >&2; exit 1 ;;
+esac
+available=()
+skipped=0
+for pipeline in "${pipelines[@]}"; do
+    missing=""
+    if [ "$pipeline" = gpu ]; then
+        if ! has_filter scale_vt; then missing="scale_vt"; fi
+    else
+        for filter in zscale tonemap; do
+            if ! has_filter "$filter"; then missing="$missing $filter"; fi
+        done
+    fi
+    if [ -n "$missing" ]; then
+        echo "SKIP: $pipeline pipeline requires missing FFmpeg filter(s): $missing" >&2
+        skipped=$((skipped + 1))
+    else
+        available+=("$pipeline")
     fi
 done
+if [ "$skipped" -eq "${#pipelines[@]}" ]; then
+    echo "No requested HDR pipeline can run with this FFmpeg." >&2
+    exit 2
+fi
 
 # An optional real 4-20s 10-bit HEVC HDR clip replaces synthetic fixtures.
 # The matrix still verifies input HDR metadata and the output properties.
@@ -30,7 +56,7 @@ sample_override="${LARTHECA_TEST_HDR_SAMPLE:-}"
 failed=0
 run_matrix() {
     local sample="$1" label="$2" pipeline
-    for pipeline in gpu hybrid; do
+    for pipeline in "${available[@]}"; do
         echo "=== Apple HDR $label: $pipeline (no software encoder fallback) ==="
         if (cd "$root/stream-rust" &&
             LARTHECA_TEST_GPU_BACKEND=videotoolbox \
@@ -58,11 +84,26 @@ else
     for transfer in smpte2084 arib-std-b67; do
         sample="$fixtures/$transfer.mkv"
         echo "Generating synthetic 3840x2160 HEVC Main10 $transfer fixture..."
-        # Convert the test pattern to BT.2020/PQ or HLG, rather than merely
-        # relabeling SDR. This is not a calibrated HDR reference scene.
+        if has_filter zscale; then
+            # Convert a moving SDR pattern into BT.2020/PQ or HLG.
+            source='testsrc2=size=3840x2160:rate=25:duration=6'
+            fixture_filter="format=yuv420p10le,zscale=primariesin=bt709:transferin=bt709:matrixin=bt709:rangein=limited:primaries=bt2020:transfer=$transfer:matrix=bt2020nc:range=limited:npl=1000,format=yuv420p10le"
+        else
+            # Generate native 10-bit HDR signal code values directly, rather
+            # than relabeling SDR. A static grayscale ramp spans limited-range
+            # luma (64..940); neutral chroma is 512. Not a performance reference.
+            for filter in geq loop setpts; do
+                if ! has_filter "$filter"; then
+                    echo "Missing fixture filter: $filter; supply LARTHECA_TEST_HDR_SAMPLE instead." >&2
+                    exit 1
+                fi
+            done
+            echo "Using synthetic HDR grayscale code-value ramp (no zscale; not a calibrated or representative benchmark)."
+            source='nullsrc=size=3840x2160:rate=25:duration=0.04'
+            fixture_filter="format=yuv420p10le,geq=lum='64+876*X/(W-1)':cb=512:cr=512,loop=loop=149:size=1:start=0,setpts=N/(25*TB)"
+        fi
         ffmpeg -nostdin -hide_banner -loglevel error -f lavfi \
-            -i 'testsrc2=size=3840x2160:rate=25:duration=6' \
-            -vf "format=yuv420p10le,zscale=primariesin=bt709:transferin=bt709:matrixin=bt709:rangein=limited:primaries=bt2020:transfer=$transfer:matrix=bt2020nc:range=limited:npl=1000,format=yuv420p10le" \
+            -i "$source" -vf "$fixture_filter" -frames:v 150 \
             -c:v libx265 -preset ultrafast -threads 2 -pix_fmt yuv420p10le \
             -x265-params "pools=2:frame-threads=2:colorprim=bt2020:transfer=$transfer:colormatrix=bt2020nc" \
             -color_primaries bt2020 -color_trc "$transfer" -colorspace bt2020nc -color_range tv \
@@ -81,4 +122,8 @@ if [ "$failed" -ne 0 ]; then
     echo "At least one Apple HDR pipeline failed; see separate results above." >&2
     exit 1
 fi
-echo "Apple HDR matrix passed for all requested GPU and hybrid cases."
+if [ "$skipped" -ne 0 ]; then
+    echo "Available Apple HDR pipelines passed, but $skipped requested pipeline(s) were skipped." >&2
+    exit 2
+fi
+echo "Apple HDR matrix passed for requested pipeline(s): $requested."
