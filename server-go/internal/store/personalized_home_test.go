@@ -83,7 +83,24 @@ func TestPersonalizedHomeVisibilityAndProgress(t *testing.T) {
 		started := add(lib, "Started", now.Add(-time.Hour), false)
 		finished := add(lib, "Finished", now, false)
 		add(lib, "Missing", now, true)
-		add(hiddenLib, "Private", now, false)
+		private := add(hiddenLib, "Private", now, false)
+		// Even a user with a library grant cannot use the ordinary catalogue
+		// or personal-state endpoints to access restricted media.
+		if _, err := s.GetCatalogItem(ctx, session, unlock, private, now); err == nil {
+			t.Fatal("restricted item exposed by catalogue")
+		}
+		if _, err := s.GetMediaFlags(ctx, session, unlock, private, now); err == nil {
+			t.Fatal("restricted flags exposed")
+		}
+		if err := s.PutMediaFlags(ctx, session, unlock, private, MediaFlags{Favorite: true, Watchlist: true}, now); err == nil {
+			t.Fatal("restricted item accepted into personal lists")
+		}
+		if err := s.PutVideoProgress(ctx, session, unlock, private, VideoProgress{Position: 12000}, now); err == nil {
+			t.Fatal("restricted item accepted into resume")
+		}
+		// Simulate flags left over from an older policy: shelves must still hide them.
+		exec("INSERT INTO profile_media_flags(profile_id,media_item_id,favorite,watchlist,updated_at) VALUES (?,?,?,?,?)", main, private, true, true, timeArg(now))
+		exec("INSERT INTO profile_progress(profile_id,media_item_id,position,completed,updated_at) VALUES (?,?,?,?,?)", main, private, 12000, false, timeArg(now))
 		if err := s.PutVideoProgress(ctx, session, unlock, started, VideoProgress{Position: 12000}, now); err != nil {
 			t.Fatal(err)
 		}
