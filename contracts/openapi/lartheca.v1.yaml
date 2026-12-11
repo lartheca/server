@@ -85,6 +85,7 @@ paths:
               additionalProperties: false
               properties:
                 mode: { type: string, enum: [direct_play, direct_stream, hls, auto], default: direct_play }
+                video_codec: { type: string, enum: [h264, hevc], default: h264, description: Explicit HLS output codec. HEVC uses fragmented MP4. }
                 capabilities:
                   type: object
                   additionalProperties: false
