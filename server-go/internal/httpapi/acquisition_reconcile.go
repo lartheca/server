@@ -16,7 +16,7 @@ import (
 )
 
 // Reconcile only an already-indexed file in the administrator's selected
-// library. Never open a path supplied by Radarr, infer a mount mapping, or
+// library. Never open a path supplied by Radarr, guess a mount mapping, or
 // overwrite a manual association (including a deliberately removed one).
 func (s *Server) reconcileImportedMovie(ctx context.Context, session store.DeviceSession, unlock, libraryID string, tmdbID int64, language string) string {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -64,7 +64,11 @@ func (s *Server) reconcileImportedMovie(ctx context.Context, session store.Devic
 		if file.MovieID != movieID || !filepath.IsAbs(file.Path) || filepath.Clean(file.Path) != file.Path {
 			continue
 		}
-		record, ok := files[file.Path]
+		local := configuredAcquisitionLocalPath(file.Path, s.mediaRoot)
+		if local == "" {
+			continue
+		}
+		record, ok := files[local]
 		if !ok || record.Missing || record.ItemID == "" {
 			continue
 		}
