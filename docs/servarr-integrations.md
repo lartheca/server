@@ -6,7 +6,7 @@ client. Use only content and sources you are authorized to access.
 
 ## Configuration
 
-Administrators can now configure Radarr, Sonarr, Prowlarr and qBittorrent through the client. The URL and credentials are encrypted together in the server vault; environment configuration takes precedence and remains read-only in the app. Test and save validate the provider before persistence. Non-loopback HTTP for app settings requires explicit private-network consent; public HTTP, link-local targets and redirects are rejected. HTTPS certificates are verified. The server operator still controls LARTHECA_ACQUISITIONS_ENABLED.
+Administrators can now configure Radarr, Sonarr, Prowlarr and qBittorrent through the client. The URL and credentials are encrypted together in the server vault; environment configuration takes precedence and remains read-only in the app. Test and save validate the provider before persistence. Non-loopback HTTP for app settings requires explicit private-network consent; public HTTP, link-local targets and redirects are rejected. HTTPS certificates are verified. For app-managed Radarr and Sonarr connections, the unlocked administrator explicitly enables requests in the integration form and selects a root folder and quality profile returned by GET /api/v3/rootfolder and GET /api/v3/qualityprofile. The server validates both choices before saving. Environment-managed connections retain LARTHECA_ACQUISITIONS_ENABLED. Only media kinds with an enabled library accessible to the profile are offered in discovery or acquisition.
 
 Alternatively, set these variables in the server process environment (or a protected local
 service-manager configuration). Do not commit credentials, paste them into
@@ -48,7 +48,7 @@ library (taking container mount/path mappings into account).
    Prowlarr currently provides connectivity diagnostics; its applications and
    indexer configuration remain managed in Prowlarr.
 4. An unlocked main administrator profile can explicitly submit a title from
-   its cinema detail page when acquisitions are enabled. The server verifies
+   its cinema detail page when acquisitions are enabled in the integration settings (or environment for operator-managed connections). The server verifies
    its TMDB identity, maps series to their TVDB ID, and hands the request to
    the configured service with the selected quality profile. Existing managed
    titles are not modified or searched again by duplicate requests.
