@@ -17,12 +17,13 @@ import (
 )
 
 type integrationInput struct {
-	URL        string `json:"url"`
-	Credential string `json:"credential"`
-	Username   string `json:"username,omitempty"`
-	Root       string `json:"root_folder,omitempty"`
-	Quality    int    `json:"quality_profile_id,omitempty"`
-	AllowHTTP  bool   `json:"allow_private_http"`
+	URL            string `json:"url"`
+	Credential     string `json:"credential"`
+	Username       string `json:"username,omitempty"`
+	Root           string `json:"root_folder,omitempty"`
+	Quality        int    `json:"quality_profile_id,omitempty"`
+	AllowHTTP      bool   `json:"allow_private_http"`
+	EnableRequests bool   `json:"enable_requests"`
 }
 
 func knownIntegration(service string) bool {
@@ -108,8 +109,11 @@ func (in integrationInput) config(service string) (arrConfig, error) {
 	if service != "qbittorrent" && (len(in.Credential) > 256 || strings.TrimSpace(in.Credential) != in.Credential) {
 		return arrConfig{}, errArrConfig
 	}
+	if in.EnableRequests && ((service != "radarr" && service != "sonarr") || strings.TrimSpace(in.Root) == "" || in.Quality <= 0) {
+		return arrConfig{}, errArrConfig
+	}
 	return arrConfig{service: service, base: base, key: in.Credential, root: in.Root, quality: in.Quality,
-		username: in.Username, client: integrationHTTP(base.Scheme == "http")}, nil
+		username: in.Username, client: integrationHTTP(base.Scheme == "http"), enableRequests: in.EnableRequests}, nil
 }
 
 func integrationSecret(service string) string { return "integration:" + service }
@@ -174,6 +178,7 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 				return
 			}
 			out["url"], out["username"], out["root_folder"], out["quality_profile_id"], out["allow_private_http"] = in.URL, in.Username, in.Root, in.Quality, in.AllowHTTP
+			out["enable_requests"] = in.EnableRequests
 		}
 		writeJSON(w, 200, out)
 		return
@@ -197,6 +202,14 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 	var in integrationInput
 	if !decodeAccess(w, r, &in) {
 		return
+	}
+	if in.Credential == "" && configured {
+		saved, err := s.storedIntegration(r.Context(), session, unlock, service)
+		if err != nil || saved.URL != in.URL || saved.Username != in.Username {
+			writeProblem(w, 400, "Re-enter the credential when changing the connection", "")
+			return
+		}
+		in.Credential = saved.Credential
 	}
 	cfg, err := in.config(service)
 	if err != nil {
