@@ -81,6 +81,7 @@ type tmdbDetails struct {
 		Name string `json:"name"`
 	} `json:"production_companies"`
 	Collection *struct {
+		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	} `json:"belongs_to_collection"`
 	Credits struct {
@@ -236,8 +237,10 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 		return out
 	}
 	collection := ""
+	var collectionID int64
 	if details.Collection != nil {
 		collection = details.Collection.Name
+		collectionID = details.Collection.ID
 	}
 	trailer := preferredTrailer(details.Videos.Results, language)
 	writeJSON(w, 200, map[string]any{
@@ -254,6 +257,7 @@ func (s *Server) discoveryDetails(w http.ResponseWriter, r *http.Request) {
 		"trailer_language": trailer.Language,
 		"can_request":      s.acquisitionAllowed(r.Context(), session, unlock[0], kind),
 		"collection":       collection,
+		"collection_id":    collectionID,
 		"cast":             credits(details.Credits.Cast, 20, true),
 		"crew":             credits(details.Credits.Crew, 30, false),
 		"similar":          related(details.Similar),
