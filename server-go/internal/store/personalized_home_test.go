@@ -41,6 +41,28 @@ func TestPersonalizedHomeVisibilityAndProgress(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		prefs, err := s.GetHomePreferences(ctx, session, unlock, now)
+		if err != nil || !prefs.Valid() || prefs.AutoplayHero {
+			t.Fatalf("default home preferences: %+v, %v", prefs, err)
+		}
+		prefs.Sections = []string{"favorites", "resume", "watchlist", "recent"}
+		prefs.Hidden = []string{"recent"}
+		prefs.AutoplayHero = true
+		if err := s.SetHomePreferences(ctx, session, unlock, prefs, now); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetHomePreferences(ctx, session, unlock, now)
+		if err != nil || !got.AutoplayHero || got.Sections[0] != "favorites" || len(got.Hidden) != 1 {
+			t.Fatalf("saved home preferences: %+v, %v", got, err)
+		}
+		got, err = s.GetHomePreferences(ctx, session, other, now)
+		if err != nil || got.AutoplayHero || got.Sections[0] != "resume" || len(got.Hidden) != 0 {
+			t.Fatalf("home preferences leaked across profiles: %+v, %v", got, err)
+		}
+		prefs.Sections = []string{"resume", "resume", "watchlist", "recent"}
+		if err := s.SetHomePreferences(ctx, session, unlock, prefs, now); err == nil {
+			t.Fatal("invalid order accepted")
+		}
 		lib, hiddenLib := NewID(), NewID()
 		exec("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) VALUES (?,?,?,?,?,?)", lib, "Films", "video", false, "movies", true)
 		exec("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) VALUES (?,?,?,?,?,?)", hiddenLib, "Hidden", "video", true, "movies", true)
