@@ -1,4 +1,4 @@
-.PHONY: all check test go-test rust-test fmt run-engine run-api image proto video-hardware-test video-dynamic-hdr-test
+.PHONY: all check test go-test rust-test fmt run-engine run-api run-native image proto video-hardware-test video-dynamic-hdr-test
 
 all: check
 
@@ -30,6 +30,10 @@ run-api:
 	  LARTHECA_HTTP_ADDR=127.0.0.1:7700 \
 	  LARTHECA_CONFIG_DIR=$(CURDIR)/data/config LARTHECA_MIGRATIONS_DIR=$(CURDIR)/migrations \
 	  go run ./cmd/lartheca
+
+## run-native: build and supervise the existing two processes on macOS
+run-native:
+	bash scripts/run-native.sh
 
 image:
 	docker build -t lartheca/server:dev .

@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Add a foreground native macOS development launcher (`make run-native`) that builds and supervises both existing processes, reuses the host media directory, keeps native state separate from Docker, uses private Unix sockets and stops both processes on exit. Native runs can automatically use Apple VideoToolbox without container GPU passthrough.
+
 - Automatic per-codec hardware discovery warms the playback cache at startup, reports the detected H.264/HEVC backend union to engine health, and logs selected encoders. VideoToolbox probes and HLS explicitly disallow implicit software encoding. Native runs can set an absolute `LARTHECA_TRANSCODE_DIR`; Docker keeps `/transcode`.
 
 - Opt-in real-device video acceptance tests and Make targets exercise the production hardware command builder without fallback for VAAPI, QSV and NVENC, including H.264/HEVC, single/adaptive delivery, decoded output and SDR signaling. A separate Vulkan/libplacebo dynamic HDR smoke test is available; real device execution is required.

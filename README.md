@@ -67,6 +67,30 @@ make check        # fmt, lint, tests for both sides
 
 Hardware detection runs at startup and uses actual FFmpeg encoding probes per codec. macOS prefers VideoToolbox, Linux probes QSV, VAAPI and NVENC, and unavailable hardware falls back to software. Detection is cached per process. VideoToolbox disallows its implicit software encoder. The selected HLS encoder and any startup fallback are logged; GPU tone mapping and hardware adaptive HLS remain experimental opt-in features.
 
+### Native macOS (Apple Silicon and Intel)
+
+Install Go, Rust, protoc and FFmpeg for the host (for example with Homebrew: `brew install go rust protobuf ffmpeg`; use a Rust toolchain compatible with the lockfile). Check `cargo --version` and `ffmpeg -encoders` before building.
+
+Stop the Docker instance first; do not remove its volumes:
+
+```sh
+docker compose -f compose.yaml -f ../dev/compose.local.yaml stop
+make run-native
+```
+
+The foreground launcher builds and starts the engine and API, waits for readiness, and stops both processes on Ctrl-C or if either exits. The API health check stays on loopback; clients still connect through iroh. No new network service is introduced.
+
+By default, the launcher uses:
+
+- `../dev/native/config` for the native database, identity and vault (a separate development instance).
+- `../dev/media` for the existing media files.
+- `../dev/native/transcode` for temporary HLS data.
+- A private temporary Unix-socket directory, removed at shutdown.
+
+Override the native state root with `LARTHECA_NATIVE_STATE_DIR` or the media root with `LARTHECA_NATIVE_MEDIA_DIR`. The launcher deliberately does **not** copy or rewrite the existing Docker database: library and media-file paths are absolute and a container path such as `/media/Movies` differs from the native path. Register the native media directory in the native instance; an explicit offline path migration and consistent backup are required to move an existing catalogue. A fresh native instance has a different iroh identity and requires pairing again. Do not share a live database or identity between two instances.
+
+No hardware configuration is required. Native macOS tries actual H.264/HEVC VideoToolbox encoding and falls back to software if unavailable; Docker on macOS still runs Linux and does not access VideoToolbox. HDR tone mapping on Apple remains CPU-based and adaptive HLS on VideoToolbox remains software-only for now. This launcher requires local macOS validation.
+
 ## Configuration
 
 | Variable | Default | Used by |
