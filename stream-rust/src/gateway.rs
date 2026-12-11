@@ -191,7 +191,7 @@ impl Gateway {
         let Some((id, asset)) = path.strip_prefix("/stream/").and_then(|p| p.split_once('/')) else {
             return false;
         };
-        if asset != "file" && asset != "index.m3u8" && !crate::transcode::valid_segment(asset) {
+        if asset != "file" && asset != "index.m3u8" && asset != "init.mp4" && !crate::transcode::valid_segment(asset) {
             return false;
         }
         if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
