@@ -12,6 +12,9 @@ import (
 	"regexp"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/lartheca/server/server-go/internal/engine"
 	pb "github.com/lartheca/server/server-go/internal/gen/enginev1"
 	"github.com/lartheca/server/server-go/internal/store"
@@ -81,6 +84,7 @@ func (s *Server) probeVideo(w http.ResponseWriter,r *http.Request){
 type playbackOptions struct {
 	Mode string `json:"mode"`
 	VideoCodec string `json:"video_codec"`
+	AudioStreamIndex *int32 `json:"audio_stream_index"`
 	MaxHeight int32 `json:"max_height"`
 	MaxBitrate int64 `json:"max_bitrate_bps"`
 	Capabilities *playerCapabilities `json:"capabilities"`
@@ -96,6 +100,10 @@ func readPlaybackOptions(w http.ResponseWriter,r *http.Request)(playbackOptions,
 		if err:=dec.Decode(&opt);err!=nil || dec.Decode(new(any))!=io.EOF{
 			writeProblem(w,400,"Invalid playback options","");return opt,false
 		}
+	}
+	if opt.AudioStreamIndex != nil && (*opt.AudioStreamIndex < 0 || *opt.AudioStreamIndex == 2147483647 || opt.Mode == "direct_play") {
+		writeProblem(w, 400, "Invalid audio stream index", "")
+		return opt, false
 	}
 	if opt.VideoCodec!="" && (opt.Mode!="hls" || (opt.VideoCodec!="h264" && opt.VideoCodec!="hevc")){writeProblem(w,400,"Invalid output codec","");return opt,false}
 	if opt.Mode!="auto" && opt.Capabilities!=nil{writeProblem(w,400,"Capabilities require auto mode","");return opt,false}
@@ -156,12 +164,22 @@ func (s *Server) startPlayback(w http.ResponseWriter,r *http.Request){
 		if opt.VideoCodec=="hevc"{request.VideoCodec="hevc"}
 		if opt.Mode=="direct_stream"{request.VideoCodec="copy"}
 		request.AudioCodec="aac"
+		if opt.AudioStreamIndex != nil {
+			request.AudioStreamIndex = *opt.AudioStreamIndex + 1
+		}
 		request.MaxHeight=opt.MaxHeight
 		request.MaxBitrateBps=opt.MaxBitrate
 		suffix="/index.m3u8"
 	}
 	result,err:=client.StartSession(ctx,request)
-	if err!=nil{writeProblem(w,503,"Playback engine unavailable","");return}
+	if err != nil {
+		if opt.AudioStreamIndex != nil && status.Code(err) == codes.InvalidArgument {
+			writeProblem(w, 422, "Requested audio track unavailable", "")
+			return
+		}
+		writeProblem(w, 503, "Playback engine unavailable", "")
+		return
+	}
 	id:=result.GetSessionId()
 	if !streamID.MatchString(id) || result.GetPlaybackPath()!="/stream/"+id+suffix {
 		writeProblem(w,503,"Invalid engine response","");return

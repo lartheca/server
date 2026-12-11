@@ -34,6 +34,7 @@ pub struct HlsOptions {
     pub encoder: crate::hardware::Encoder,
     pub hevc: bool,
     pub tone_map: bool,
+    pub audio_stream_index: Option<i32>,
 }
 
 pub async fn start(
@@ -165,7 +166,7 @@ async fn clear_output(dir: &Path) -> std::io::Result<()> {
 }
 
 fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
-    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map } = options;
+    let HlsOptions { height, bitrate, copy_video, encoder, hevc, tone_map, audio_stream_index } = options;
     let mut command = Command::new("ffmpeg");
     command
         .kill_on_drop(true)
@@ -174,9 +175,11 @@ fn hls_command(input: &Path, dir: &Path, options: HlsOptions) -> Command {
         .stderr(Stdio::null())
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist", "file"]);
     if !copy_video { encoder.init(&mut command); }
+    let audio_map = audio_stream_index.map_or_else(|| "0:a:0?".to_string(), |index| format!("0:{index}"));
     command.arg("-i").arg(input)
-        .args(["-map", "0:V:0", "-map", "0:a:0?", "-sn", "-dn", "-map_metadata", "-1"])
-        ;
+        .args(["-map", "0:V:0", "-map"])
+        .arg(audio_map)
+        .args(["-sn", "-dn", "-map_metadata", "-1"]);
     if copy_video {
         command.args(["-c:v", "copy"]);
     } else {
@@ -250,7 +253,7 @@ mod tests {
     async fn fallback_discards_partial_output_before_publication() {
         let options = HlsOptions {
             height: 360, bitrate: 800_000, copy_video: false,
-            encoder: crate::hardware::Encoder::Nvenc, hevc: true, tone_map: false,
+            encoder: crate::hardware::Encoder::Nvenc, hevc: true, tone_map: false, audio_stream_index: None,
         };
         assert!(can_retry_in_software(options, false));
         assert!(!can_retry_in_software(options, true));
@@ -276,11 +279,12 @@ mod tests {
         for encoder in [crate::hardware::Encoder::Software, crate::hardware::Encoder::Nvenc] {
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder, hevc: true, tone_map: false,
+                encoder, hevc: true, tone_map: false, audio_stream_index: Some(4),
             };
             let command = hls_command(Path::new("/media/input.mkv"), Path::new("/transcode/test"), options);
             let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
             assert!(args.iter().any(|arg| arg == "0:V:0"));
+            assert!(args.iter().any(|arg| arg == "0:4"));
             assert!(args.iter().any(|arg| arg == "hvc1"));
             assert!(args.iter().any(|arg| arg == "fmp4"));
             assert_eq!(args.iter().any(|arg| arg == "-x265-params"), encoder == crate::hardware::Encoder::Software);
@@ -305,7 +309,7 @@ mod tests {
             tokio::fs::create_dir(&dir).await.unwrap();
             let options = HlsOptions {
                 height: 360, bitrate: 800_000, copy_video: false,
-                encoder: crate::hardware::Encoder::Software, hevc, tone_map: false,
+                encoder: crate::hardware::Encoder::Software, hevc, tone_map: false, audio_stream_index: None,
             };
             let status = tokio::time::timeout(Duration::from_secs(30),
                 hls_command(&input, &dir, options).status()).await.unwrap().unwrap();

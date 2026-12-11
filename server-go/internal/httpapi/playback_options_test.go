@@ -29,3 +29,23 @@ func TestPlaybackOptions(t *testing.T) {
 		if !ok && w.Code!=400{t.Errorf("%q: status %d",tc.body,w.Code)}
 	}
 }
+
+func TestPlaybackAudioIndex(t *testing.T) {
+    for _, tc := range []struct {
+        body string
+        ok bool
+        want int32
+    }{
+        {`{"mode":"hls","audio_stream_index":0}`, true, 0},
+        {`{"mode":"direct_stream","audio_stream_index":2}`, true, 2},
+        {`{"mode":"hls","audio_stream_index":-1}`, false, 0},
+        {`{"mode":"hls","audio_stream_index":2147483647}`, false, 0},
+        {`{"mode":"direct_play","audio_stream_index":1}`, false, 0},
+    } {
+        w := httptest.NewRecorder()
+        got, ok := readPlaybackOptions(w, httptest.NewRequest("POST", "/playback", strings.NewReader(tc.body)))
+        if ok != tc.ok || ok && (got.AudioStreamIndex == nil || *got.AudioStreamIndex != tc.want) {
+            t.Fatalf("%s: got %+v, %v", tc.body, got, ok)
+        }
+    }
+}

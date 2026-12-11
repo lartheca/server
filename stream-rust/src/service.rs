@@ -120,6 +120,7 @@ impl EngineService for Engine {
                 let copy_video = req.video_codec == "copy";
                 let info = probe::probe(&self.cfg.ffprobe, &path).await.map_err(probe_status)?;
                 let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
+                let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
                 let tone_map = first.is_some_and(|s| s.hdr);
                 let hevc = req.video_codec == "hevc";
                 if copy_video {
@@ -143,6 +144,7 @@ impl EngineService for Engine {
                     encoder,
                     hevc,
                     tone_map,
+                    audio_stream_index,
                 };
                 let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
                     .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
@@ -205,6 +207,22 @@ impl EngineService for Engine {
         Ok(Response::new(MakeTicketResponse {
             ticket: t.encode_string(),
         }))
+    }
+}
+
+fn selected_audio_index(encoded: i32, info: &ProbeResponse) -> Result<Option<i32>, Status> {
+    if encoded == 0 {
+        return Ok(None);
+    }
+    if encoded < 0 {
+        return Err(Status::invalid_argument("invalid audio stream index"));
+    }
+    let index = encoded - 1;
+    if info.streams.iter().any(|stream| stream.index == index
+        && stream.kind == crate::pb::StreamKind::Audio as i32) {
+        Ok(Some(index))
+    } else {
+        Err(Status::invalid_argument("requested audio stream unavailable"))
     }
 }
 
@@ -332,6 +350,24 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code(), Code::InvalidArgument);
         assert!(!err.message().contains(good), "{}", err.message());
+    }
+
+    #[test]
+    fn audio_selection_requires_an_existing_audio_stream() {
+        let info = ProbeResponse {
+            streams: vec![
+                crate::pb::Stream { index: 0, kind: crate::pb::StreamKind::Audio as i32, ..Default::default() },
+                crate::pb::Stream { index: 1, kind: crate::pb::StreamKind::Video as i32, ..Default::default() },
+                crate::pb::Stream { index: 4, kind: crate::pb::StreamKind::Audio as i32, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(selected_audio_index(0, &info).unwrap(), None);
+        assert_eq!(selected_audio_index(1, &info).unwrap(), Some(0));
+        assert_eq!(selected_audio_index(5, &info).unwrap(), Some(4));
+        for invalid in [-1, 2, 3] {
+            assert_eq!(selected_audio_index(invalid, &info).unwrap_err().code(), Code::InvalidArgument);
+        }
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";

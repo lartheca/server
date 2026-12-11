@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Playback accepts an optional absolute audio stream index from the probe response in HLS, Direct Stream and automatic mode. The engine validates the selected stream before encoding AAC; omitting the index retains the first-track default. Direct Play leaves audio selection to the player.
+
 - Failed hardware HLS startup retries once in software before publishing any playlist or segment. Partial output is discarded first; once assets are published, the encoder never changes within that session.
 
 - HLS regression tests exercise the real software FFmpeg command for H.264 MPEG-TS and HEVC fragmented MP4, including playlist and codec checks. Transcoding ignores attached cover art and explicitly signals BT.709 limited-range SDR after tone mapping.

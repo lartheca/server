@@ -47,3 +47,25 @@ func TestChoosePlayback(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoHonorsSelectedAudio(t *testing.T) {
+    index := int32(0)
+    opt := playbackOptions{Mode: "auto", AudioStreamIndex: &index, Capabilities: &playerCapabilities{
+        Containers: []string{"mov"}, VideoCodecs: []string{"h264"}, AudioCodecs: []string{"aac"},
+        MaxHeight: 1080, HLS: true,
+    }}
+    info := &pb.ProbeResponse{Container: "mov", Streams: []*pb.Stream{
+        {Index: 1, Kind: pb.StreamKind_STREAM_KIND_VIDEO, Codec: "h264", Height: 720},
+        {Index: 0, Kind: pb.StreamKind_STREAM_KIND_AUDIO, Codec: "aac"},
+    }}
+    if got, ok := choosePlayback(opt, info, true); !ok || got.Mode != "direct_stream" {
+        t.Fatalf("explicit audio selection must use HLS: %+v, %v", got, ok)
+    }
+    if _, ok := choosePlayback(opt, info, false); ok {
+        t.Fatal("cannot honor selected audio without processing")
+    }
+    index = 1
+    if _, ok := choosePlayback(opt, info, true); ok {
+        t.Fatal("video stream cannot be selected as audio")
+    }
+}
