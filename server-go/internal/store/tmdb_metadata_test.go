@@ -63,11 +63,17 @@ func TestTMDBAssociationPreservesCatalogue(t *testing.T) {
             if !linked && (e["tmdb"]!=nil || m["tmdb"]!=nil) { t.Fatal("association not removed") }
         }
         checkKeys(true)
+        other := *snapshot
+        other.ID++
+        if err := s.SetAutomaticTMDBMetadata(ctx,admin,unlock,item,"movie",&other,now); err == nil { t.Fatal("automatic association overwrote manual link") }
+        checkKeys(true)
         exec("UPDATE libraries SET enabled=? WHERE id=?",false,lib)
         if err := s.SetTMDBMetadata(ctx,admin,unlock,item,"movie",nil,now);err==nil { t.Fatal("disabled library accepted") }
         exec("UPDATE libraries SET enabled=? WHERE id=?",true,lib)
         if err := s.SetTMDBMetadata(ctx,admin,unlock,item,"movie",nil,now.Add(16*time.Minute));err==nil { t.Fatal("expired unlock accepted") }
         if err := s.SetTMDBMetadata(ctx,admin,unlock,item,"movie",nil,now);err!=nil { t.Fatal(err) }
+        checkKeys(false)
+        if err := s.SetAutomaticTMDBMetadata(ctx,admin,unlock,item,"movie",snapshot,now); err == nil { t.Fatal("automatic association restored explicitly removed link") }
         checkKeys(false)
         got,err=s.GetCatalogItem(ctx,user,userUnlock,item,now)
         if err!=nil || got.TMDB!=nil || got.Title!="Local title" { t.Fatalf("unlink lookup: %+v %v",got,err) }
