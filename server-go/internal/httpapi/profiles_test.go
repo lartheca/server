@@ -14,6 +14,7 @@ import (
 	"github.com/lartheca/server/server-go/internal/auth"
 	"github.com/lartheca/server/server-go/internal/engine"
 	"github.com/lartheca/server/server-go/internal/store"
+	"github.com/lartheca/server/server-go/internal/vault"
 )
 
 func TestBootstrapProfileAdminHTTP(t *testing.T) {
@@ -82,6 +83,83 @@ func TestBootstrapProfileAdminHTTP(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &unlock); err != nil || unlock.Token == "" {
 		t.Fatal("missing unlock")
+	}
+	call(http.MethodGet, "/profile/unlock", node, "", session.Token, "", 403)
+	call(http.MethodGet, "/profile/unlock", node, "", session.Token, unlock.Token, 204)
+	call(http.MethodPost, "/profile/unlock", other, "", session.Token, unlock.Token, 401)
+	rec = call(http.MethodPost, "/profile/unlock", node, "", session.Token, unlock.Token, 200)
+	var renewed struct {
+		Expires time.Time `json:"expires_at"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &renewed); err != nil || renewed.Expires.Before(time.Now().Add(time.Hour)) {
+		t.Fatal("unlock was not extended beyond the old fifteen-minute window")
+	}
+	resolved, err := db.ResolveDeviceSession(ctx, node, session.Token, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renewed.Expires.After(resolved.ExpiresAt) {
+		t.Fatal("unlock exceeds device session expiry")
+	}
+	if _, err := db.RenewProfileUnlock(ctx, resolved, unlock.Token, renewed.Expires.Add(time.Second)); err == nil {
+		t.Fatal("expired unlock was renewed")
+	}
+	call(http.MethodGet, "/profile/language", node, "", session.Token, "", 403)
+	rec = call(http.MethodGet, "/profile/language", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"language":""`) {
+		t.Fatal("profile should inherit the default language")
+	}
+	call(http.MethodPut, "/profile/language", node, `{"language":"fr"}`, session.Token, unlock.Token, 204)
+	rec = call(http.MethodGet, "/profile/language", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"language":"fr"`) {
+		t.Fatal("profile language was not saved")
+	}
+	call(http.MethodPut, "/profile/language", node, `{"language":"xx"}`, session.Token, unlock.Token, 400)
+	call(http.MethodPut, "/profile/language", other, `{"language":"en"}`, session.Token, unlock.Token, 401)
+	call(http.MethodGet, "/discovery?kind=series", node, "", session.Token, unlock.Token, 403)
+	call(http.MethodGet, "/discovery/series/123", node, "", session.Token, unlock.Token, 403)
+	// Integration settings must stay behind the unlocked administrator guard.
+	t.Setenv("LARTHECA_PROWLARR_URL", "")
+	t.Setenv("LARTHECA_PROWLARR_API_KEY", "")
+	v, err := vault.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.EnableVault(v)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/system/status" || r.Header.Get("X-Api-Key") != "integration-test-key" {
+			w.WriteHeader(401)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "2.0"})
+	}))
+	defer upstream.Close()
+	integration := "/admin/integrations/prowlarr"
+	payload, err := json.Marshal(map[string]string{"url": upstream.URL, "credential": "integration-test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(http.MethodPut, integration+"/configuration", node, string(payload), session.Token, "", 403)
+	call(http.MethodPost, integration+"/test", other, string(payload), session.Token, unlock.Token, 401)
+	call(http.MethodPost, integration+"/test", node, string(payload), session.Token, unlock.Token, 204)
+	rec = call(http.MethodGet, integration+"/configuration", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"configured":false`) {
+		t.Fatal("connection test persisted configuration")
+	}
+	call(http.MethodPut, integration+"/configuration", node, string(payload), session.Token, unlock.Token, 204)
+	rec = call(http.MethodGet, integration+"/configuration", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"configured":true`) || strings.Contains(rec.Body.String(), "integration-test-key") {
+		t.Fatal("configuration missing or credential disclosed")
+	}
+	rec = call(http.MethodGet, integration+"/status", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"connected":true`) {
+		t.Fatal("saved integration did not connect")
+	}
+	call(http.MethodDelete, integration+"/configuration", node, "", session.Token, "", 403)
+	call(http.MethodDelete, integration+"/configuration", node, "", session.Token, unlock.Token, 204)
+	rec = call(http.MethodGet, integration+"/status", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"configured":false`) {
+		t.Fatal("removed integration still configured")
 	}
 	call(http.MethodGet, "/devices", other, "", session.Token, unlock.Token, 401)
 	call(http.MethodPost, "/devices/request", other, `{"name":"TV","platform":"tvos"}`, "", "", 200)

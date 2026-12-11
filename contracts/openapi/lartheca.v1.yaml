@@ -361,6 +361,10 @@ paths:
         - name: language
           in: query
           schema: { type: string, default: en, enum: [en, fr, de, es, it, pt, nl, ja] }
+        - name: acquisition_tmdb_id
+          in: query
+          description: Optionally reconcile an imported Radarr movie against an exact indexed file in this movie library
+          schema: { type: integer, minimum: 1, maximum: 2147483647 }
         - name: X-Lartheca-Profile-Unlock
           in: header
           required: true
@@ -384,10 +388,31 @@ paths:
                   tmdb_unmatched: { type: integer, minimum: 0 }
                   tmdb_deferred: { type: integer, minimum: 0 }
                   tmdb_errors: { type: integer, minimum: 0 }
+                  acquisition_reconciliation: { type: string, enum: [available, unavailable, ambiguous, file_unconfirmed, path_not_indexed, existing_association, association_not_changed] }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "503": { description: Scan interrupted; partial results may have been committed }
+
+  /admin/libraries/{libraryId}:
+    delete:
+      tags: [libraries]
+      operationId: deleteEmptyLibrary
+      summary: Remove disabled empty library configuration without deleting files
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/LibraryId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Library configuration removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Library is active or not empty, or reserved root contains files }
 
   /admin/libraries/{libraryId}/enabled:
     put:
@@ -530,6 +555,116 @@ paths:
         "429": { description: Artwork retrieval busy }
         "503": { description: Artwork unavailable }
 
+  /saved-movies:
+    get:
+      tags: [media]
+      operationId: listSavedMovies
+      summary: List ordinary saved movies independently of local files
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Profile-scoped movie favorites and watchlist
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object, additionalProperties: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Provider unavailable }
+
+  /discovery/movie/{tmdbId}/flags:
+    parameters:
+      - name: tmdbId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+      - name: language
+        in: query
+        schema: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+    get:
+      tags: [media]
+      operationId: getSavedMovieFlags
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Current personal movie flags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [favorite, watchlist]
+                properties:
+                  favorite: { type: boolean }
+                  watchlist: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Provider unavailable }
+    put:
+      tags: [media]
+      operationId: putSavedMovieFlags
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favorite, watchlist]
+              properties:
+                favorite: { type: boolean }
+                watchlist: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { description: Movie unavailable }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Provider unavailable }
+
+  /discovery/collections/{collectionId}:
+    parameters:
+      - name: collectionId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+      - name: language
+        in: query
+        schema: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+    get:
+      tags: [media]
+      operationId: getMovieCollection
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Ordinary movies in the collection, sorted by release date
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, items]
+                properties:
+                  name: { type: string }
+                  items: { type: array, items: { type: object, additionalProperties: true } }
+        "404": { description: Collection unavailable }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Provider unavailable }
+
+
   /discovery/{kind}/{tmdbId}:
     get:
       tags: [media]
@@ -569,10 +704,12 @@ paths:
                   backdrop_id: { type: string }
                   rating: { type: number }
                   trailer_key: { type: string, description: Validated YouTube video identifier or empty string }
+                  trailer_language: { type: string, description: Selected trailer language or empty string }
                   can_request: { type: boolean, description: Administrator request capability for the configured acquisition service }
                   genres: { type: array, items: { type: string } }
                   studios: { type: array, items: { type: string } }
                   collection: { type: string }
+                  collection_id: { type: integer, minimum: 0 }
                   cast: { type: array, items: { type: object, additionalProperties: true } }
                   crew: { type: array, items: { type: object, additionalProperties: true } }
                   similar: { type: array, items: { type: object, additionalProperties: true } }
@@ -647,7 +784,7 @@ paths:
         - name: providerId
           in: path
           required: true
-          schema: { type: string, enum: [tmdb, fanart] }
+          schema: { type: string, enum: [tmdb, fanart, stashdb] }
         - name: X-Lartheca-Profile-Unlock
           in: header
           required: true
@@ -672,7 +809,7 @@ paths:
       - name: providerId
         in: path
         required: true
-        schema: { type: string, enum: [tmdb, fanart] }
+        schema: { type: string, enum: [tmdb, fanart, stashdb] }
       - name: X-Lartheca-Profile-Unlock
         in: header
         required: true
@@ -1084,6 +1221,276 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /profile/unlock:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: checkCurrentProfileUnlock
+      summary: Check the current unlock without extending its expiry
+      responses:
+        "204": { description: Unlock is valid }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [auth]
+      operationId: renewCurrentProfileUnlock
+      summary: Extend a valid unlock after user activity, bounded by the device session
+      responses:
+        "200":
+          description: Renewed unlock expiry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expires_at]
+                properties:
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /profile/language:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getCurrentProfileLanguage
+      summary: Read the unlocked profile language preference
+      responses:
+        "200":
+          description: Language preference (empty inherits server default)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [language]
+                properties:
+                  language: { type: string, enum: ["", en, fr, de, es, it, pt, nl, ja] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [auth]
+      operationId: setCurrentProfileLanguage
+      summary: Set the unlocked profile language preference
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [language]
+              properties:
+                language: { type: string, enum: ["", en, fr, de, es, it, pt, nl, ja] }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /admin/accounts/{accountId}/private-access:
+    parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getPrivateAccountGrant
+      summary: Read a private account authorization as server administrator
+      responses:
+        "200":
+          description: Current account authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [auth]
+      operationId: setPrivateAccountGrant
+      summary: Grant or revoke account private access; revocation removes delegated grants
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowed]
+              properties:
+                allowed: { type: boolean }
+      responses:
+        "200":
+          description: Current account authorization
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /profile/private-unlock/{action}:
+    post:
+      tags: [auth]
+      operationId: privateUnlock
+      summary: Reauthenticate, validate or lock a private session
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: action
+          in: path
+          required: true
+          schema: { type: string, enum: [open, status, lock] }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [pin]
+                  additionalProperties: false
+                  properties:
+                    pin: { type: string, pattern: '^[0-9]{4,12}
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getPrivateAccess
+      summary: Read the current profile authorization and delegation capability
+      responses:
+        "200":
+          description: Private access permission state, not content availability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account_allowed, profile_allowed, can_manage]
+                properties:
+                  account_allowed: { type: boolean }
+                  profile_allowed: { type: boolean }
+                  can_manage: { type: boolean }
+                  profiles:
+                    type: array
+                    items: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /profiles/{profileId}/private-access:
+    parameters:
+      - name: profileId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    put:
+      tags: [auth]
+      operationId: setPrivateProfileGrant
+      summary: Allow or revoke an eligible profile from the authorized main profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowed]
+              properties:
+                allowed: { type: boolean }
+      responses:
+        "204": { description: Permission saved }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /profile/home-preferences:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getHomePreferences
+      summary: Read the unlocked profile's home layout preferences
+      responses:
+        "200":
+          description: Saved home layout and carousel preference
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sections, hidden, autoplay_hero]
+                properties:
+                  sections:
+                    type: array
+                    minItems: 4
+                    maxItems: 4
+                    uniqueItems: true
+                    items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                  hidden:
+                    type: array
+                    maxItems: 4
+                    uniqueItems: true
+                    items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                  autoplay_hero: { type: boolean, default: false }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [auth]
+      operationId: setHomePreferences
+      summary: Save the unlocked profile's home layout preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sections, hidden, autoplay_hero]
+              properties:
+                sections:
+                  type: array
+                  minItems: 4
+                  maxItems: 4
+                  uniqueItems: true
+                  items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                hidden:
+                  type: array
+                  maxItems: 4
+                  uniqueItems: true
+                  items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                autoplay_hero: { type: boolean, default: false }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /profiles/{profileId}/unlock:
     post:
       tags: [profiles]
@@ -1417,17 +1824,321 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /admin/integrations/{service}/configuration:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getIntegrationConfiguration
+      summary: Read administrator configuration without credentials
+      responses:
+        "200":
+          description: Redacted configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, managed_by_environment]
+                properties:
+                  configured: { type: boolean }
+                  managed_by_environment: { type: boolean }
+                  url: { type: string }
+                  username: { type: string }
+                  root_folder: { type: string }
+                  quality_profile_id: { type: integer }
+                  allow_private_http: { type: boolean }
+                  enable_requests: { type: boolean, description: Read-only legacy acquisition state; edit via download policy }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+    put:
+      tags: [system]
+      operationId: saveIntegrationConfiguration
+      summary: Verify and encrypt administrator configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri, maxLength: 1024 }
+                credential: { type: string, format: password, writeOnly: true, maxLength: 1024 }
+                username: { type: string, maxLength: 128 }
+                root_folder: { type: string, maxLength: 1024 }
+                quality_profile_id: { type: integer, minimum: 0 }
+                allow_private_http: { type: boolean }
+                enable_requests: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+    delete:
+      tags: [system]
+      operationId: deleteIntegrationConfiguration
+      summary: Delete encrypted integration configuration
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+  /admin/integrations/{service}/test:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    post:
+      tags: [system]
+      operationId: testIntegrationConfiguration
+      summary: Test proposed configuration without saving it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, credential]
+              properties:
+                url: { type: string, format: uri, maxLength: 1024 }
+                credential: { type: string, format: password, writeOnly: true, maxLength: 1024 }
+                username: { type: string, maxLength: 128 }
+                root_folder: { type: string, maxLength: 1024 }
+                quality_profile_id: { type: integer, minimum: 0 }
+                allow_private_http: { type: boolean }
+                enable_requests: { type: boolean }
+      responses:
+        "204": { description: Connection successful }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+
+  /admin/downloads/{service}/policy:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [radarr, sonarr, whisparr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getDownloadPolicy
+      summary: Read administrator acquisition preferences
+      responses:
+        "200":
+          description: Saved download rules
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, max_resolution]
+                properties:
+                  enabled: { type: boolean }
+                  max_resolution: { type: integer, enum: [0, 720, 1080, 2160] }
+                  language_policy:
+                    type: object
+                    required: [audio, prefer_multi, required, priority, subtitles]
+                    properties:
+                      audio: { type: string, enum: [auto, en, fr, de, es, it, pt, nl, ja] }
+                      prefer_multi: { type: boolean }
+                      required: { type: boolean }
+                      priority: { type: string, enum: [resolution, language] }
+                      subtitles:
+                        type: array
+                        uniqueItems: true
+                        maxItems: 8
+                        items: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+                        description: Stored preferences; automatic subtitle retrieval is not implemented
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+    put:
+      tags: [system]
+      operationId: setDownloadPolicy
+      summary: Save download rules independently of the connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, max_resolution]
+              properties:
+                enabled: { type: boolean }
+                max_resolution: { type: integer, enum: [0, 720, 1080, 2160] }
+                language_policy:
+                  type: object
+                  required: [audio, prefer_multi, required, priority, subtitles]
+                  properties:
+                    audio: { type: string, enum: [auto, en, fr, de, es, it, pt, nl, ja] }
+                    prefer_multi: { type: boolean }
+                    required: { type: boolean }
+                    priority: { type: string, enum: [resolution, language] }
+                    subtitles:
+                      type: array
+                      uniqueItems: true
+                      maxItems: 8
+                      items: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+                      description: Stored preferences; automatic subtitle retrieval is not implemented
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+  /admin/downloads/{service}/sizes:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [radarr, sonarr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getDownloadSizes
+      summary: Read provider-wide quality size limits in MiB per minute
+      responses:
+        "200":
+          description: Provider quality definitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    title: { type: string }
+                    minSize: { type: [number, "null"] }
+                    maxSize: { type: [number, "null"] }
+                    preferredSize: { type: [number, "null"] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+    put:
+      tags: [system]
+      operationId: setDownloadSize
+      summary: Explicitly update one provider-wide quality size definition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, min, confirmed]
+              properties:
+                id: { type: integer, minimum: 1 }
+                min: { type: number, minimum: 0 }
+                max: { type: [number, "null"] }
+                preferred: { type: [number, "null"] }
+                confirmed: { type: boolean }
+      responses:
+        "204": { description: Provider accepted the change }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+
+  /admin/integrations/{service}/options:
+    get:
+      tags: [system]
+      operationId: getIntegrationOptions
+      summary: Read available folders and quality profiles from a saved Radarr or Sonarr connection
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string, enum: [radarr, sonarr] }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Administrator-visible acquisition choices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [root_folders, quality_profiles]
+                properties:
+                  root_folders:
+                    type: array
+                    items: { type: string }
+                  quality_profiles:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: { type: integer, minimum: 1 }
+                        name: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "429": { description: Connection test busy }
+        "503": { description: Service unavailable }
+
   /admin/integrations/{service}/status:
     get:
       tags: [system]
       operationId: getArrIntegrationStatus
-      summary: Test an operator-configured integration without returning secrets
+      summary: Test an administrator-configured integration without returning secrets
       security: [{ bearerAuth: [] }]
       parameters:
         - name: service
           in: path
           required: true
-          schema: { type: string, enum: [prowlarr, sonarr, radarr] }
+          schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
         - name: X-Lartheca-Profile-Unlock
           in: header
           required: true
@@ -1444,6 +2155,11 @@ paths:
                   configured: { type: boolean }
                   connected: { type: boolean }
                   can_request: { type: boolean }
+                  download_speed: { type: integer, minimum: 0, description: Bytes per second }
+                  upload_speed: { type: integer, minimum: 0, description: Bytes per second }
+                  active_downloads: { type: integer, minimum: 0 }
+                  download_progress: { type: number, minimum: 0, maximum: 1, description: Size-weighted progress of active downloads }
+                  eta_seconds: { type: integer, minimum: 0, description: Longest reported active download ETA when known }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: Unknown integration }
@@ -1478,6 +2194,15 @@ paths:
                 properties:
                   status: { type: string, enum: [not_managed, already_managed, file_present, already_available] }
                   service: { type: string, enum: [radarr, sonarr] }
+                  stage: { type: string, enum: [searching, waiting, queued, downloading, paused, importing, import_blocked, failed, attention, queue_unknown, tracking_unavailable, file_present] }
+                  active_transfers: { type: integer, minimum: 0 }
+                  warning_code: { type: string, enum: [client_unavailable, storage_full, storage_permission, storage_or_import_path, transfer_stalled, unknown] }
+                  progress: { type: number, minimum: 0, maximum: 1, description: Fraction of active transfers completed by size }
+                  size_bytes: { type: number, minimum: 0 }
+                  remaining_bytes: { type: number, minimum: 0 }
+                  eta_seconds: { type: number, minimum: 0, description: Longest estimated completion time among active transfers }
+                  estimated_speed_bytes: { type: number, minimum: 0, description: Estimated bytes per second based on remaining size and ETA }
+                  episodes_with_files: { type: integer, minimum: 0 }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1530,7 +2255,7 @@ paths:
     get:
       tags: [media]
       operationId: getPersonalizedHome
-      summary: Get the unlocked profile's resume and recently added video shelves
+      summary: Get the unlocked profile's resume, recently added, favorites and watchlist video shelves
       parameters:
         - name: X-Lartheca-Profile-Unlock
           in: header
@@ -1546,12 +2271,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [resume, recent]
+                required: [resume, recent, favorites, watchlist]
                 properties:
                   resume:
                     type: array
                     items: { $ref: "#/components/schemas/HomeVideo" }
                   recent:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+                  favorites:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+                  watchlist:
                     type: array
                     items: { $ref: "#/components/schemas/HomeVideo" }
         "400": { $ref: "#/components/responses/BadRequest" }
@@ -1653,6 +2384,59 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MediaItemPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /media/{itemId}/flags:
+    get:
+      tags: [progress]
+      operationId: getMediaFlags
+      summary: Read personal favorite and watchlist flags for an authorized local movie or episode
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Saved personal flags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [favorite, watchlist]
+                properties:
+                  favorite: { type: boolean }
+                  watchlist: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [progress]
+      operationId: putMediaFlags
+      summary: Save favorite and watchlist flags for the unlocked profile
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favorite, watchlist]
+              properties:
+                favorite: { type: boolean }
+                watchlist: { type: boolean }
+      responses:
+        "204": { description: Saved }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1783,14 +2567,1504 @@ components:
       required: [name, media_type, paths, enabled]
       properties:
         name: { type: string, minLength: 1, maxLength: 64 }
-        media_type: { type: string, enum: [movies, series, music, books, comics, manga, audiobooks] }
+        media_type: { type: string, enum: [movies, series, music, books, comics, manga, audiobooks, private] }
         paths:
+          description: Existing absolute server folders or paths relative to the configured media root; traversal and symlinks are rejected.
           type: array
           minItems: 1
           maxItems: 16
           uniqueItems: true
           items: { type: string, maxLength: 1024 }
         enabled: { type: boolean }
+        is_restricted:
+          type: boolean
+          default: false
+          description: Reserve a private root only; requires enabled=false and grants no profile access. The private media type always implies this restriction.
+    ManagedLibrary:
+      allOf:
+        - $ref: "#/components/schemas/Library"
+        - type: object
+          required: [media_type, paths, enabled]
+          properties:
+            media_type: { type: string }
+            paths: { type: array, items: { type: string } }
+            enabled: { type: boolean }
+
+    Appearance:
+      type: object
+      additionalProperties: false
+      required: [schema_version, revision, name]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        revision: { type: integer, minimum: 0 }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        tagline: { type: string, maxLength: 160 }
+        welcome_message: { type: string, maxLength: 240 }
+        logo_asset: { type: [string, "null"], pattern: '^[a-f0-9]{64}$' }
+        background_asset: { type: [string, "null"], pattern: '^[a-f0-9]{64}$' }
+        default_language: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+        visual_style: { type: string, enum: [cinema, liquid_glass, glassmorphism, neumorphism, flat, material, brutalist, minimal, retro, editorial, cyberpunk, skeuomorphic] }
+        logo_width: { type: number, minimum: 32, maximum: 160 }
+        logo_height: { type: number, minimum: 20, maximum: 56 }
+        logo_alignment: { type: string, enum: [start, center, end] }
+        show_service_name: { type: boolean }
+        background_fit: { type: string, enum: [cover, contain, fill] }
+        background_alignment: { type: string, enum: [center, top, bottom, left, right] }
+        background_dimming: { type: number, minimum: 0.55, maximum: 0.95 }
+        text_scale: { type: number, minimum: 0.9, maximum: 1.3 }
+        theme_mode: { type: string, enum: [system, light, dark] }
+        font_family: { type: string, enum: [system, sans, serif, rounded, mono] }
+        font_weight: { type: string, enum: [regular, medium, bold] }
+        navigation: { type: string, enum: [top, bottom, left, adaptive] }
+        navigation_mobile: { type: string, enum: [top, bottom, adaptive] }
+        navigation_tv: { type: string, enum: [top, left, adaptive] }
+        button_shape: { type: string, enum: [square, rounded, pill] }
+        button_style: { type: string, enum: [filled, outlined, tonal] }
+        button_size: { type: string, enum: [compact, normal, large] }
+        avatar_shape: { type: string, enum: [square, rounded, circle] }
+        avatar_size: { type: string, enum: [small, medium, large] }
+        home_layout: { type: string, enum: [cinema, compact, universes] }
+        hero_height: { type: string, enum: [small, medium, large] }
+        poster_shape: { type: string, enum: [square, rounded] }
+        poster_density: { type: string, enum: [compact, normal, spacious] }
+        catalog_layout: { type: string, enum: [grid, list] }
+        details_layout: { type: string, enum: [immersive, compact] }
+        player_controls: { type: string, enum: [minimal, standard, extended] }
+        motion: { type: string, enum: [none, subtle, full] }
+        primary: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        secondary: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        accent: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        background: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        surface: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        text: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        navigation_labels: { type: boolean }
+        show_hero: { type: boolean }
+        show_titles: { type: boolean }
+        show_progress: { type: boolean }
+        show_badges: { type: boolean }
+        universe_order:
+          type: array
+          uniqueItems: true
+          maxItems: 7
+          items: { type: string, enum: [home, movies, series, music, books, comics, audiobooks] }
+        home_sections:
+          type: array
+          uniqueItems: true
+          maxItems: 6
+          items: { type: string, enum: [continue, recent, favorites, recommendations, collections, universes] }
+
+    Health:
+      type: object
+      required: [status, version, engine]
+      properties:
+        status: { type: string, enum: [ok, degraded] }
+        version: { type: string }
+        engine: { type: string, enum: [up, down] }
+
+    BootstrapRequest:
+      type: object
+      required: [token, email, password, profile_name, pin, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    DeviceStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, revoked] }
+      additionalProperties: false
+
+    Session:
+      type: object
+      required: [session_token, expires_at]
+      properties:
+        session_token: { type: string, description: Secret opaque token returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Profile:
+      type: object
+      required: [id, name, is_main, pin_required]
+      properties:
+        avatar: { type: [string, "null"] }
+        id: { type: string }
+        name: { type: string }
+        is_main: { type: boolean }
+        pin_required: { type: boolean }
+        max_age: { type: [integer, "null"], minimum: 0 }
+      additionalProperties: false
+
+    ProfileUnlock:
+      type: object
+      required: [unlock_token, expires_at]
+      properties:
+        unlock_token: { type: string, description: Secret opaque profile unlock token }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    Device:
+      type: object
+      required: [id, name, platform, status, shared]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        status: { type: string, enum: [pending, approved, revoked] }
+        shared: { type: boolean }
+        locked_account_id: { type: [string, "null"] }
+        valid_sessions: { type: integer, minimum: 0, description: Unexpired non-revoked sessions visible to the requesting administrator or delegate }
+        last_seen_at: { type: [string, "null"], format: date-time, description: Last recorded authenticated activity; not a live connection indicator }
+      additionalProperties: false
+
+    IssuedTicket:
+      type: object
+      required: [ticket, expires_at]
+      properties:
+        ticket: { type: string, description: Secret iroh ticket returned only when issued }
+        expires_at: { type: string, format: date-time }
+      additionalProperties: false
+
+    InvitationRedemption:
+      type: object
+      required: [token, email, password, profile_name, device_name, platform]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, format: password, minLength: 12, maxLength: 1024, writeOnly: true }
+        profile_name: { type: string, minLength: 1, maxLength: 128 }
+        pin: { type: string, pattern: '^[0-9]{4,12}$', writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, minLength: 1, maxLength: 64 }
+        shared: { type: boolean, default: false }
+      additionalProperties: false
+
+    Universe:
+      type: string
+      enum: [video, music, reading, audiobook, adult]
+
+    Library:
+      type: object
+      required: [id, name, universe, is_restricted]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        universe: { $ref: "#/components/schemas/Universe" }
+        is_restricted: { type: boolean }
+        media_type: { type: string }
+
+    MediaKind:
+      type: string
+      enum: [movie, series, season, episode, artist, album, track, book, comic, comic_issue, audiobook, audiobook_chapter, scene]
+
+    MediaItem:
+      type: object
+      required: [id, library_id, kind, title]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        parent_id: { type: [string, "null"] }
+        kind: { $ref: "#/components/schemas/MediaKind" }
+        title: { type: string }
+        original_title: { type: [string, "null"] }
+        year: { type: [integer, "null"] }
+        index_number: { type: [integer, "null"] }
+        parent_index: { type: [integer, "null"] }
+        overview: { type: [string, "null"] }
+        external_ids:
+          type: object
+          additionalProperties: { type: string }
+        tmdb:
+          type: object
+          description: Optional verified metadata associated with a local movie or series.
+          required: [id, title, overview, original_title, date, language]
+          properties:
+            id: { type: integer }
+            title: { type: string }
+            overview: { type: string }
+            original_title: { type: string }
+            date: { type: string }
+            language: { type: string }
+            poster_id: { type: string, description: Temporary profile-bound artwork identifier }
+        progress: { $ref: "#/components/schemas/Progress" }
+        available: { type: boolean, description: At least one indexed file is not marked missing }
+        can_play: { type: boolean, description: Account has play permission and a non-missing file is indexed; playback itself requires separate authorization }
+
+    HomeVideo:
+      allOf:
+        - { $ref: "#/components/schemas/MediaItem" }
+        - type: object
+          required: [position, completed]
+          properties:
+            position: { type: integer, minimum: 0 }
+            completed: { type: boolean }
+            series_title: { type: string }
+
+    MediaItemPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MediaItem" }
+        next_cursor: { type: [string, "null"] }
+
+    Progress:
+      type: object
+      required: [position, completed]
+      properties:
+        position:
+          type: integer
+          minimum: 0
+          description: Milliseconds for timed media, page number for reading.
+        completed: { type: boolean }
+
+    Problem:
+      description: RFC 9457 problem details
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+ }
+                - type: object
+                  required: [token]
+                  additionalProperties: false
+                  properties:
+                    token: { type: string }
+      responses:
+        "200":
+          description: Private reauthentication confirmed for at most ten minutes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expires_at]
+                properties:
+                  token: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "204": { description: Validated or locked }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /profile/private-access:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getPrivateAccess
+      summary: Read the current profile authorization and delegation capability
+      responses:
+        "200":
+          description: Private access permission state, not content availability
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account_allowed, profile_allowed, can_manage]
+                properties:
+                  account_allowed: { type: boolean }
+                  profile_allowed: { type: boolean }
+                  can_manage: { type: boolean }
+                  profiles:
+                    type: array
+                    items: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /profiles/{profileId}/private-access:
+    parameters:
+      - name: profileId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    put:
+      tags: [auth]
+      operationId: setPrivateProfileGrant
+      summary: Allow or revoke an eligible profile from the authorized main profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowed]
+              properties:
+                allowed: { type: boolean }
+      responses:
+        "204": { description: Permission saved }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /profile/home-preferences:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getHomePreferences
+      summary: Read the unlocked profile's home layout preferences
+      responses:
+        "200":
+          description: Saved home layout and carousel preference
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sections, hidden, autoplay_hero]
+                properties:
+                  sections:
+                    type: array
+                    minItems: 4
+                    maxItems: 4
+                    uniqueItems: true
+                    items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                  hidden:
+                    type: array
+                    maxItems: 4
+                    uniqueItems: true
+                    items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                  autoplay_hero: { type: boolean, default: false }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [auth]
+      operationId: setHomePreferences
+      summary: Save the unlocked profile's home layout preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sections, hidden, autoplay_hero]
+              properties:
+                sections:
+                  type: array
+                  minItems: 4
+                  maxItems: 4
+                  uniqueItems: true
+                  items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                hidden:
+                  type: array
+                  maxItems: 4
+                  uniqueItems: true
+                  items: { type: string, enum: [resume, watchlist, favorites, recent] }
+                autoplay_hero: { type: boolean, default: false }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /profiles/{profileId}/unlock:
+    post:
+      tags: [profiles]
+      operationId: unlockProfile
+      summary: Unlock a protected profile in the current session
+      description: Requires profile ownership and a valid PIN for protected profiles, or an empty PIN for PIN-free profiles. The short-lived unlock is bound to the current device, account session and profile. Attempts are rate limited.
+      parameters:
+        - name: profileId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin]
+              properties:
+                pin: { type: string, maxLength: 12, writeOnly: true }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Profile unlocked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProfileUnlock" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /tickets/redeem:
+    post:
+      tags: [tickets]
+      operationId: redeemDeviceTicket
+      summary: Redeem a device pairing token
+      description: Requires authenticated iroh transport and a valid device-purpose token. Approval and token consumption are atomic. A revoked device cannot use this endpoint to bypass revocation.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, device_name, platform]
+              properties:
+                token: { type: string, minLength: 1, maxLength: 512, writeOnly: true }
+                device_name: { type: string, minLength: 1, maxLength: 128 }
+                platform: { type: string, minLength: 1, maxLength: 64 }
+                shared: { type: boolean, default: false }
+              additionalProperties: false
+      responses:
+        "200":
+          description: Device approved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /accounts:
+    get:
+      tags: [accounts]
+      operationId: listManagedAccounts
+      summary: List accounts for a server administrator
+      description: Requires an active administrator session and unlocked main profile. Returns at most 100 accounts per page, sorted by identifier. Never returns credential material.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - name: after
+          in: query
+          schema: { type: string, maxLength: 36 }
+      responses:
+        "200":
+          description: Account page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts, next_cursor]
+                properties:
+                  next_cursor: { type: [string, "null"] }
+                  accounts:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, email, display_name, is_admin, can_approve_devices, status, profile_count]
+                      properties:
+                        id: { type: string }
+                        email: { type: string }
+                        display_name: { type: string }
+                        is_admin: { type: boolean }
+                        can_approve_devices: { type: boolean }
+                        status: { type: string, enum: [active, disabled, expired] }
+                        profile_count: { type: integer, minimum: 0 }
+                        disabled: { type: boolean }
+                        expires_at: { type: [string, "null"], format: date-time }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /accounts/{accountId}:
+    put:
+      tags: [accounts]
+      operationId: updateManagedAccount
+      summary: Manage an ordinary account
+      description: Requires an unlocked administrator main profile. Administrator accounts cannot be modified by this endpoint. Suspension or changes to permissions or expiration revoke all target sessions and outstanding targeted tickets.
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [disabled, can_approve_devices, expires_at]
+              properties:
+                disabled: { type: boolean }
+                can_approve_devices: { type: boolean }
+                expires_at: { type: [string, "null"], format: date-time }
+      responses:
+        "204": { description: Account updated }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /devices:
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: List devices visible to the authorized approver
+      description: Requires an unlocked main profile. Administrators see all devices; delegated approvers see only requests addressed to their account and devices locked to that account.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Visible devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Device" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /devices/{deviceId}/approve:
+    post:
+      tags: [devices]
+      operationId: approveDevice
+      summary: Approve a pending device
+      description: Requires an authorized unlocked main profile. Delegated approval always locks the device to the approver's account.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/DeviceId" }
+      responses:
+        "204": { description: Device approved }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /devices/{deviceId}/revoke:
+    post:
+      tags: [devices]
+      operationId: revokeDevice
+      summary: Revoke a device and its sessions
+      description: Requires an authorized unlocked main profile. Revocation invalidates device sessions and profile unlocks.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/DeviceId" }
+      responses:
+        "204": { description: Device revoked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /tickets:
+    post:
+      tags: [tickets]
+      operationId: createDeviceTicket
+      summary: Issue a device pairing ticket
+      description: Requires an unlocked administrator main profile. An optional account ID locks the paired device to that account.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                account_id: { type: string }
+                expires_in: { type: integer, minimum: 1, maximum: 604800, default: 86400 }
+              additionalProperties: false
+      responses:
+        "201":
+          description: Pairing ticket returned once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssuedTicket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Ticket engine unavailable }
+
+  /invitations:
+    post:
+      tags: [invitations]
+      operationId: createInvitation
+      summary: Issue an account invitation
+      description: Requires an unlocked administrator main profile. The server does not send email or SMS.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                max_uses: { type: integer, minimum: 1, maximum: 100, default: 1 }
+                expires_in: { type: integer, minimum: 1, maximum: 604800, default: 604800 }
+              additionalProperties: false
+      responses:
+        "201":
+          description: Invitation ticket returned once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssuedTicket" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { description: Ticket engine unavailable }
+
+  /invitations/redeem:
+    post:
+      tags: [invitations]
+      operationId: redeemInvitation
+      summary: Create an account with an invitation
+      description: Requires authenticated iroh transport and a valid invite token. Account, main profile, account-locked device approval and token consumption are atomic.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InvitationRedemption" }
+      responses:
+        "201": { description: Account created and device approved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+
+  /libraries:
+    get:
+      tags: [libraries]
+      operationId: listLibraries
+      summary: Enabled libraries visible to the unlocked profile
+      description: Requires an explicit account grant. Restricted libraries and age-restricted profiles are excluded until classification and private-space authorization are implemented.
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Libraries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Library" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /libraries/{libraryId}/items:
+    get:
+      tags: [libraries]
+      operationId: listLibraryItems
+      summary: List top-level items of a library
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/LibraryId" }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: A page of top-level items
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaItemPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/integrations/{service}/configuration:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getIntegrationConfiguration
+      summary: Read administrator configuration without credentials
+      responses:
+        "200":
+          description: Redacted configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, managed_by_environment]
+                properties:
+                  configured: { type: boolean }
+                  managed_by_environment: { type: boolean }
+                  url: { type: string }
+                  username: { type: string }
+                  root_folder: { type: string }
+                  quality_profile_id: { type: integer }
+                  allow_private_http: { type: boolean }
+                  enable_requests: { type: boolean, description: Read-only legacy acquisition state; edit via download policy }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+    put:
+      tags: [system]
+      operationId: saveIntegrationConfiguration
+      summary: Verify and encrypt administrator configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri, maxLength: 1024 }
+                credential: { type: string, format: password, writeOnly: true, maxLength: 1024 }
+                username: { type: string, maxLength: 128 }
+                root_folder: { type: string, maxLength: 1024 }
+                quality_profile_id: { type: integer, minimum: 0 }
+                allow_private_http: { type: boolean }
+                enable_requests: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+    delete:
+      tags: [system]
+      operationId: deleteIntegrationConfiguration
+      summary: Delete encrypted integration configuration
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+  /admin/integrations/{service}/test:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    post:
+      tags: [system]
+      operationId: testIntegrationConfiguration
+      summary: Test proposed configuration without saving it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, credential]
+              properties:
+                url: { type: string, format: uri, maxLength: 1024 }
+                credential: { type: string, format: password, writeOnly: true, maxLength: 1024 }
+                username: { type: string, maxLength: 128 }
+                root_folder: { type: string, maxLength: 1024 }
+                quality_profile_id: { type: integer, minimum: 0 }
+                allow_private_http: { type: boolean }
+                enable_requests: { type: boolean }
+      responses:
+        "204": { description: Connection successful }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "409": { description: Operator environment configuration takes precedence }
+        "429": { description: Connection test busy }
+        "503": { description: Connection or vault unavailable }
+
+  /admin/downloads/{service}/policy:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [radarr, sonarr, whisparr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getDownloadPolicy
+      summary: Read administrator acquisition preferences
+      responses:
+        "200":
+          description: Saved download rules
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, max_resolution]
+                properties:
+                  enabled: { type: boolean }
+                  max_resolution: { type: integer, enum: [0, 720, 1080, 2160] }
+                  language_policy:
+                    type: object
+                    required: [audio, prefer_multi, required, priority, subtitles]
+                    properties:
+                      audio: { type: string, enum: [auto, en, fr, de, es, it, pt, nl, ja] }
+                      prefer_multi: { type: boolean }
+                      required: { type: boolean }
+                      priority: { type: string, enum: [resolution, language] }
+                      subtitles:
+                        type: array
+                        uniqueItems: true
+                        maxItems: 8
+                        items: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+                        description: Stored preferences; automatic subtitle retrieval is not implemented
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+    put:
+      tags: [system]
+      operationId: setDownloadPolicy
+      summary: Save download rules independently of the connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, max_resolution]
+              properties:
+                enabled: { type: boolean }
+                max_resolution: { type: integer, enum: [0, 720, 1080, 2160] }
+                language_policy:
+                  type: object
+                  required: [audio, prefer_multi, required, priority, subtitles]
+                  properties:
+                    audio: { type: string, enum: [auto, en, fr, de, es, it, pt, nl, ja] }
+                    prefer_multi: { type: boolean }
+                    required: { type: boolean }
+                    priority: { type: string, enum: [resolution, language] }
+                    subtitles:
+                      type: array
+                      uniqueItems: true
+                      maxItems: 8
+                      items: { type: string, enum: [en, fr, de, es, it, pt, nl, ja] }
+                      description: Stored preferences; automatic subtitle retrieval is not implemented
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+  /admin/downloads/{service}/sizes:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string, enum: [radarr, sonarr] }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [system]
+      operationId: getDownloadSizes
+      summary: Read provider-wide quality size limits in MiB per minute
+      responses:
+        "200":
+          description: Provider quality definitions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: integer }
+                    title: { type: string }
+                    minSize: { type: [number, "null"] }
+                    maxSize: { type: [number, "null"] }
+                    preferredSize: { type: [number, "null"] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+    put:
+      tags: [system]
+      operationId: setDownloadSize
+      summary: Explicitly update one provider-wide quality size definition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, min, confirmed]
+              properties:
+                id: { type: integer, minimum: 1 }
+                min: { type: number, minimum: 0 }
+                max: { type: [number, "null"] }
+                preferred: { type: [number, "null"] }
+                confirmed: { type: boolean }
+      responses:
+        "204": { description: Provider accepted the change }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Service not configured }
+        "409": { description: Managed elsewhere or unsupported provider version }
+        "429": { description: Integration busy }
+        "503": { description: Service unavailable or update unconfirmed }
+
+  /admin/integrations/{service}/options:
+    get:
+      tags: [system]
+      operationId: getIntegrationOptions
+      summary: Read available folders and quality profiles from a saved Radarr or Sonarr connection
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string, enum: [radarr, sonarr] }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Administrator-visible acquisition choices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [root_folders, quality_profiles]
+                properties:
+                  root_folders:
+                    type: array
+                    items: { type: string }
+                  quality_profiles:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name]
+                      properties:
+                        id: { type: integer, minimum: 1 }
+                        name: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+        "429": { description: Connection test busy }
+        "503": { description: Service unavailable }
+
+  /admin/integrations/{service}/status:
+    get:
+      tags: [system]
+      operationId: getArrIntegrationStatus
+      summary: Test an administrator-configured integration without returning secrets
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string, enum: [prowlarr, sonarr, radarr, qbittorrent, whisparr] }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Configuration and connection status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, connected, can_request]
+                properties:
+                  configured: { type: boolean }
+                  connected: { type: boolean }
+                  can_request: { type: boolean }
+                  download_speed: { type: integer, minimum: 0, description: Bytes per second }
+                  upload_speed: { type: integer, minimum: 0, description: Bytes per second }
+                  active_downloads: { type: integer, minimum: 0 }
+                  download_progress: { type: number, minimum: 0, maximum: 1, description: Size-weighted progress of active downloads }
+                  eta_seconds: { type: integer, minimum: 0, description: Longest reported active download ETA when known }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Unknown integration }
+
+  /acquisition/{kind}/{tmdbId}:
+    parameters:
+      - name: kind
+        in: path
+        required: true
+        schema: { type: string, enum: [movie, series] }
+      - name: tmdbId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1, maximum: 2147483647 }
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [media]
+      operationId: getAcquisitionStatus
+      summary: Read administrator acquisition status without starting a search
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Service or local catalogue status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [not_managed, already_managed, file_present, already_available] }
+                  service: { type: string, enum: [radarr, sonarr] }
+                  stage: { type: string, enum: [searching, waiting, queued, downloading, paused, importing, import_blocked, failed, attention, queue_unknown, tracking_unavailable, file_present] }
+                  active_transfers: { type: integer, minimum: 0 }
+                  warning_code: { type: string, enum: [client_unavailable, storage_full, storage_permission, storage_or_import_path, transfer_stalled, unknown] }
+                  progress: { type: number, minimum: 0, maximum: 1, description: Fraction of active transfers completed by size }
+                  size_bytes: { type: number, minimum: 0 }
+                  remaining_bytes: { type: number, minimum: 0 }
+                  eta_seconds: { type: number, minimum: 0, description: Longest estimated completion time among active transfers }
+                  estimated_speed_bytes: { type: number, minimum: 0, description: Estimated bytes per second based on remaining size and ETA }
+                  episodes_with_files: { type: integer, minimum: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Provider identity unavailable }
+        "429": { description: Acquisition service busy }
+        "503": { description: Service unavailable }
+    post:
+      tags: [media]
+      operationId: submitAcquisition
+      summary: Submit an explicitly authorized administrator acquisition to the configured service
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [authorized]
+              properties:
+                authorized: { type: boolean, enum: [true] }
+      responses:
+        "200":
+          description: Title already present or managed without mutation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [already_managed, already_available] }
+                  service: { type: string, enum: [radarr, sonarr] }
+        "201":
+          description: Request accepted by the service, not a confirmed completed download
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service]
+                properties:
+                  status: { type: string, enum: [submitted] }
+                  service: { type: string, enum: [radarr, sonarr] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { description: Provider identity unavailable or ambiguous }
+        "429": { description: Acquisition busy }
+        "503": { description: Service unavailable or mutation outcome unconfirmed }
+
+  /home:
+    get:
+      tags: [media]
+      operationId: getPersonalizedHome
+      summary: Get the unlocked profile's resume, recently added, favorites and watchlist video shelves
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 12 }
+      responses:
+        "200":
+          description: Authorized playable videos only; resume positions in milliseconds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resume, recent, favorites, watchlist]
+                properties:
+                  resume:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+                  recent:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+                  favorites:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+                  watchlist:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeVideo" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /media/{itemId}:
+    get:
+      tags: [media]
+      operationId: getMediaItem
+      summary: Get one media item
+      parameters:
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - { $ref: "#/components/parameters/ItemId" }
+      responses:
+        "200":
+          description: Media item
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaItem" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/media/{itemId}/metadata/tmdb:
+    put:
+      tags: [media]
+      operationId: associateTMDB
+      summary: Associate or refresh verified TMDB metadata for a local movie or series
+      description: Requires an unlocked PIN-protected administrator main profile and access to the ordinary enabled library. The local title and media files are preserved. Repeating the request refreshes the same association.
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tmdb_id]
+              properties:
+                tmdb_id: { type: integer, minimum: 1, maximum: 2147483647 }
+                language: { type: string, enum: [fr, en, de, es, it, pt, nl, ja], default: en }
+      responses:
+        "204": { description: Association saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { description: Provider media unavailable or restricted }
+        "429": { description: Provider busy or rate limited }
+        "503": { description: Provider unavailable or not configured }
+    delete:
+      tags: [media]
+      operationId: removeTMDBAssociation
+      summary: Remove the TMDB association only; keep files and playback progress
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Association removed }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { description: Operation unavailable }
+
+  /media/{itemId}/children:
+    get:
+      tags: [media]
+      operationId: listMediaChildren
+      summary: List visible seasons, episodes or other direct children
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: A page of direct children
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MediaItemPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /media/{itemId}/flags:
+    get:
+      tags: [progress]
+      operationId: getMediaFlags
+      summary: Read personal favorite and watchlist flags for an authorized local movie or episode
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Saved personal flags
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [favorite, watchlist]
+                properties:
+                  favorite: { type: boolean }
+                  watchlist: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [progress]
+      operationId: putMediaFlags
+      summary: Save favorite and watchlist flags for the unlocked profile
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [favorite, watchlist]
+              properties:
+                favorite: { type: boolean }
+                watchlist: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /media/{itemId}/progress:
+    get:
+      tags: [progress]
+      operationId: getProgress
+      summary: Get the unlocked profile's progress for an authorized video
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Saved progress, or zero and incomplete when not yet saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Progress" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [progress]
+      operationId: putProgress
+      summary: Save the unlocked profile's progress (currently movies and episodes)
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+        - name: X-Lartheca-Profile-Unlock
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Progress" }
+      responses:
+        "204": { description: Saved }
+        "400": { description: Invalid progress }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Opaque account session token bound to the approved iroh device. Transport identity is authenticated independently; a token from another device is invalid.
+
+  parameters:
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema: { type: string }
+    LibraryId:
+      name: libraryId
+      in: path
+      required: true
+      schema: { type: string }
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Forbidden:
+      description: Device or account access denied
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: Operation conflicts with current server state
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RateLimited:
+      description: Too many attempts
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+          description: Seconds before another attempt is allowed
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: Not found, or not visible to this user
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+
+  schemas:
+    MediaUpload:
+      type: object
+      required: [id, library_id, filename, size, offset, state]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        filename: { type: string }
+        size: { type: integer }
+        offset: { type: integer }
+        state: { type: string, enum: [pending, complete] }
+        indexed: { type: boolean, description: Published file has been indexed successfully; false permits a completion retry }
+
+    LibraryConfiguration:
+      type: object
+      additionalProperties: false
+      required: [name, media_type, paths, enabled]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        media_type: { type: string, enum: [movies, series, music, books, comics, manga, audiobooks, private] }
+        paths:
+          description: Existing absolute server folders or paths relative to the configured media root; traversal and symlinks are rejected.
+          type: array
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          items: { type: string, maxLength: 1024 }
+        enabled: { type: boolean }
+        is_restricted:
+          type: boolean
+          default: false
+          description: Reserve a private root only; requires enabled=false and grants no profile access. The private media type always implies this restriction.
     ManagedLibrary:
       allOf:
         - $ref: "#/components/schemas/Library"

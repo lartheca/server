@@ -76,3 +76,100 @@ func TestTrailerSelection(t *testing.T) {
 		t.Fatal("teaser selected instead of trailer")
 	}
 }
+
+func TestTrailerPrefersRequestedLanguageOverOfficialFallback(t *testing.T) {
+	videos := []tmdbVideo{
+		{Site: "YouTube", Type: "Trailer", Key: "aaaaaaaaaaa", Official: true, Language: "en"},
+		{Site: "YouTube", Type: "Trailer", Key: "bbbbbbbbbbb", Language: "fr"},
+	}
+	if got := preferredTrailer(videos, "fr"); got.Key != "bbbbbbbbbbb" || got.Language != "fr" {
+		t.Fatalf("French preference ignored: %+v", got)
+	}
+	if got := preferredTrailer(videos, "ja"); got.Key != "aaaaaaaaaaa" || got.Language != "en" {
+		t.Fatalf("English fallback not selected: %+v", got)
+	}
+}
+
+func TestStoredAcquisitionRequiresExplicitConsentAndSettings(t *testing.T) {
+	t.Setenv("LARTHECA_ACQUISITIONS_ENABLED", "false")
+	in := integrationInput{URL: "http://127.0.0.1:7878", Credential: "test-key", Root: "/films", Quality: 1}
+	cfg, err := in.config("radarr")
+	if err != nil || cfg.canRequest() {
+		t.Fatalf("requests must be disabled by default: %v", err)
+	}
+	in.EnableRequests = true
+	cfg, err = in.config("radarr")
+	if err != nil || !cfg.canRequest() {
+		t.Fatalf("explicit consent with settings must enable requests: %v", err)
+	}
+	in.Root = ""
+	if cfg, err := in.config("radarr"); err != nil || !cfg.canRequest() {
+		t.Fatal("automatic root resolution should not block connection configuration")
+	}
+}
+
+func TestAutomaticQualitySelection(t *testing.T) {
+	var profiles []automaticQualityProfile
+	raw := `[
+		{"id":4,"cutoff":1,"items":[{"allowed":true,"quality":{"id":1,"name":"WEB-1080p","resolution":1080}}]},
+		{"id":7,"cutoff":2,"items":[{"allowed":true,"quality":{"id":2,"name":"Remux-2160p","resolution":2160}}]}
+	]`
+	if err := json.Unmarshal([]byte(raw), &profiles); err != nil {
+		t.Fatal(err)
+	}
+	if got := bestAcquisitionProfile(profiles, 0); got != 7 {
+		t.Fatalf("maximum quality: %d", got)
+	}
+	if got := bestAcquisitionProfile(profiles, 1080); got != 4 {
+		t.Fatalf("1080p ceiling: %d", got)
+	}
+	if got := bestAcquisitionProfile(profiles, 720); got != 0 {
+		t.Fatalf("incompatible profile: %d", got)
+	}
+	if normalizedArrPath("/media/series/") != normalizedArrPath("/media/series") {
+		t.Fatal("trailing separator changed path matching")
+	}
+}
+
+func TestAcquisitionRootMustMatchLibrary(t *testing.T) {
+	roots := map[string]string{"/downloads": "/downloads", "/media/films": "/media/films/"}
+	if got := matchingAcquisitionRoot(roots, []string{"/media/films"}, "/downloads"); got != "/media/films/" {
+		t.Fatalf("legacy wrong root selected: %q", got)
+	}
+	if got := matchingAcquisitionRoot(map[string]string{"/downloads": "/downloads"}, []string{"/media/films"}, ""); got != "" {
+		t.Fatalf("unmatched sole root selected: %q", got)
+	}
+	if got := matchingAcquisitionRoot(roots, []string{"/downloads", "/media/films"}, ""); got != "" {
+		t.Fatalf("ambiguous root selected: %q", got)
+	}
+	if got := matchingAcquisitionRoot(roots, []string{"/media/films/"}, "/media/films"); got != "/media/films/" {
+		t.Fatalf("matching path rejected: %q", got)
+	}
+}
+
+func TestAcquisitionRemoteMediaMapping(t *testing.T) {
+	local := "/Users/test/Open Source/Lartheca/dev/media"
+	for _, tc := range []struct {
+		remote string
+		want   string
+	}{
+		{"/media/movies/", local + "/movies"},
+		{"/media/movies/Film/file.mkv", local + "/movies/Film/file.mkv"},
+		{"/media", local},
+		{"/media-other/movies", ""},
+		{"/media/../other", ""},
+		{"/media/movies/../series", ""},
+		{"media/movies", ""},
+	} {
+		if got := acquisitionLocalPath(tc.remote, "/media", local); got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.remote, got, tc.want)
+		}
+	}
+	if got := acquisitionLocalPath("/media/movies", "", local); got != "/media/movies" {
+		t.Fatal("unconfigured mapping changed native path")
+	}
+	roots := map[string]string{acquisitionLocalPath("/media/movies", "/media", local): "/media/movies"}
+	if got := matchingAcquisitionRoot(roots, []string{local + "/movies"}, ""); got != "/media/movies" {
+		t.Fatalf("mapped root rejected: %q", got)
+	}
+}

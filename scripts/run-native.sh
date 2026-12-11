@@ -50,6 +50,9 @@ cache_dir=""
 engine_pid=""
 api_pid=""
 cleanup() {
+    # A second Ctrl-C must not interrupt cleanup while the child processes
+    # are shutting down, otherwise the shared native lock remains on disk.
+    trap '' INT TERM
     if [ -n "$api_pid" ]; then
         kill -TERM "$api_pid" 2>/dev/null || true
         wait "$api_pid" 2>/dev/null || true

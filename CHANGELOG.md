@@ -8,6 +8,10 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ## [Unreleased]
 
+- Persist the unlocked profile language, prioritize localized trailers, restrict discovery to visible library types, and add explicit in-app acquisition consent with validated root folders and quality profiles.
+
+- Add encrypted administrator-managed integration settings and qBittorrent connection diagnostics and transfer rates.
+
 ### Added
 
 - Add administrator-only TMDB association, refresh and removal for visible local movies and series. Preserve scanner titles, other provider identifiers, files and profile progress; expose verified localized metadata and short-lived artwork references in the authorized catalogue. No new database migration.

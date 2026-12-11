@@ -6,14 +6,14 @@ import (
 )
 
 type ManagedDevice struct {
-	ID              string  `json:"id"`
-	Name            string  `json:"name"`
-	Platform        string  `json:"platform"`
-	Status          string  `json:"status"`
-	Shared          bool    `json:"shared"`
-	LockedAccountID *string `json:"locked_account_id"`
-	ValidSessions int `json:"valid_sessions"`
-	LastSeenAt *time.Time `json:"last_seen_at"`
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Platform        string     `json:"platform"`
+	Status          string     `json:"status"`
+	Shared          bool       `json:"shared"`
+	LockedAccountID *string    `json:"locked_account_id"`
+	ValidSessions   int        `json:"valid_sessions"`
+	LastSeenAt      *time.Time `json:"last_seen_at"`
 }
 
 func (s *Store) ListManagedDevices(ctx context.Context, actorID string, now time.Time) ([]ManagedDevice, error) {
@@ -51,7 +51,9 @@ func (s *Store) ListManagedDevices(ctx context.Context, actorID string, now time
 		if err := rows.Scan(&d.ID, &d.Name, &d.Platform, &d.Status, &d.Shared, &d.LockedAccountID, dbTime{&seen}, &hasSeen, &d.ValidSessions); err != nil {
 			return nil, err
 		}
-		if hasSeen { d.LastSeenAt = &seen }
+		if hasSeen {
+			d.LastSeenAt = &seen
+		}
 		out = append(out, d)
 	}
 	return out, rows.Err()

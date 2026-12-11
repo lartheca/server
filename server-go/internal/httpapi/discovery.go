@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,8 +24,8 @@ type discoveryItem struct {
 	Date       string  `json:"date"`
 	Rating     float64 `json:"rating"`
 	CanRequest bool    `json:"can_request"`
-	PosterID string `json:"poster_id,omitempty"`
-	BackdropID string `json:"backdrop_id,omitempty"`
+	PosterID   string  `json:"poster_id,omitempty"`
+	BackdropID string  `json:"backdrop_id,omitempty"`
 }
 
 type tmdbResult struct {
@@ -39,8 +40,8 @@ type tmdbResult struct {
 		ReleaseDate  string  `json:"release_date"`
 		FirstAirDate string  `json:"first_air_date"`
 		VoteAverage  float64 `json:"vote_average"`
-		PosterPath string `json:"poster_path"`
-		BackdropPath string `json:"backdrop_path"`
+		PosterPath   string  `json:"poster_path"`
+		BackdropPath string  `json:"backdrop_path"`
 	} `json:"results"`
 }
 
@@ -70,6 +71,10 @@ func (s *Server) discoverMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil || page < 1 || page > 20 || utf8.RuneCountInString(query) > 100 {
 		writeProblem(w, 400, "Invalid discovery query", "")
+		return
+	}
+	if !s.discoveryLibraryAvailable(r.Context(), session, unlock[0], kind) {
+		writeProblem(w, 403, "No accessible library for this media kind", "")
 		return
 	}
 	nonce, encrypted, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now())
@@ -103,6 +108,9 @@ func (s *Server) discoverMedia(w http.ResponseWriter, r *http.Request) {
 	values.Set("page", strconv.Itoa(page))
 	values.Set("include_adult", "false")
 	language := r.URL.Query().Get("language")
+	if personal, err := s.store.ProfileLanguage(r.Context(), session, unlock[0], time.Now()); err == nil && personal != "" {
+		language = personal
+	}
 	switch language {
 	case "fr", "en", "de", "es", "it", "pt", "nl", "ja":
 		values.Set("language", language)
@@ -150,13 +158,35 @@ func (s *Server) discoverMedia(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, discoveryItem{ID: item.ID, Kind: kind, Title: title,
 			Overview: item.Overview, Date: date, Rating: item.VoteAverage,
-			PosterID: registerArtwork(item.PosterPath, "w342", session.ID, unlock[0]),
+			PosterID:   registerArtwork(item.PosterPath, "w342", session.ID, unlock[0]),
 			BackdropID: registerArtwork(item.BackdropPath, "w780", session.ID, unlock[0])})
 	}
 	// Recheck authorization after the external request, before releasing data.
-	if _, _, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now()); err != nil {
+	if _, _, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now()); err != nil || !s.discoveryLibraryAvailable(r.Context(), session, unlock[0], kind) {
 		writeProblem(w, 403, "Profile authorization changed", "")
 		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "page": page, "total_pages": min(max(result.TotalPages, 0), 20)})
+}
+
+func (s *Server) discoveryLibraryAvailable(ctx context.Context, session store.DeviceSession, unlock, kind string) bool {
+	mediaType := ""
+	switch kind {
+	case "movie":
+		mediaType = "movies"
+	case "series":
+		mediaType = "series"
+	default:
+		return false
+	}
+	libraries, err := s.store.ListVisibleLibraries(ctx, session, unlock, time.Now())
+	if err != nil {
+		return false
+	}
+	for _, library := range libraries {
+		if library.Universe == "video" && library.MediaType == mediaType {
+			return true
+		}
+	}
+	return false
 }

@@ -13,11 +13,11 @@ import (
 
 // Library is the part of a library the scanner needs.
 type Library struct {
-	ID       string
-	Universe string // "video", "music", ...
+	ID        string
+	Universe  string // "video", "music", ...
 	MediaType string // movies or series; empty preserves legacy scanner callers
 	MediaRoot string // canonical configured root for managed scans
-	Paths    []string
+	Paths     []string
 }
 
 // FileInfo describes a file found on disk.

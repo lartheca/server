@@ -21,15 +21,15 @@ const (
 // Config holds runtime settings. Secrets (API keys, signing keys) never live
 // here: they are stored in the encrypted vault under ConfigDir (ADR-0010).
 type Config struct {
-	HTTPAddr      string
-	EngineSocket  string
-	APISocket     string
-	ConfigDir     string
-	MediaDir      string
+	HTTPAddr       string
+	EngineSocket   string
+	APISocket      string
+	ConfigDir      string
+	MediaDir       string
 	UploadsEnabled bool
-	Database      Database
-	MigrationsDir string
-	ShutdownGrace time.Duration
+	Database       Database
+	MigrationsDir  string
+	ShutdownGrace  time.Duration
 }
 
 // FromEnv reads LARTHECA_* variables, falling back to defaults.
@@ -61,13 +61,13 @@ func fromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 	return Config{
 		UploadsEnabled: uploads,
-		HTTPAddr:      get("LARTHECA_HTTP_ADDR", DefaultHTTPAddr),
-		EngineSocket:  get("LARTHECA_ENGINE_SOCKET", DefaultEngineSocket),
-		APISocket:     get("LARTHECA_API_SOCKET", DefaultAPISocket),
-		ConfigDir:     configDir,
-		MediaDir:      get("LARTHECA_MEDIA_DIR", DefaultMediaDir),
-		Database:      db,
-		MigrationsDir: get("LARTHECA_MIGRATIONS_DIR", DefaultMigrationsDir),
-		ShutdownGrace: grace,
+		HTTPAddr:       get("LARTHECA_HTTP_ADDR", DefaultHTTPAddr),
+		EngineSocket:   get("LARTHECA_ENGINE_SOCKET", DefaultEngineSocket),
+		APISocket:      get("LARTHECA_API_SOCKET", DefaultAPISocket),
+		ConfigDir:      configDir,
+		MediaDir:       get("LARTHECA_MEDIA_DIR", DefaultMediaDir),
+		Database:       db,
+		MigrationsDir:  get("LARTHECA_MIGRATIONS_DIR", DefaultMigrationsDir),
+		ShutdownGrace:  grace,
 	}, nil
 }
