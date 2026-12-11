@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -72,6 +73,10 @@ func (s *Server) discoverMedia(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, 400, "Invalid discovery query", "")
 		return
 	}
+	if !s.discoveryLibraryAvailable(r.Context(), session, unlock[0], kind) {
+		writeProblem(w, 403, "No accessible library for this media kind", "")
+		return
+	}
 	nonce, encrypted, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now())
 	if errors.Is(err, store.ErrSessionDenied) {
 		writeProblem(w, 403, "Discovery requires an unrestricted unlocked profile", "")
@@ -103,6 +108,9 @@ func (s *Server) discoverMedia(w http.ResponseWriter, r *http.Request) {
 	values.Set("page", strconv.Itoa(page))
 	values.Set("include_adult", "false")
 	language := r.URL.Query().Get("language")
+	if personal, err := s.store.ProfileLanguage(r.Context(), session, unlock[0], time.Now()); err == nil && personal != "" {
+		language = personal
+	}
 	switch language {
 	case "fr", "en", "de", "es", "it", "pt", "nl", "ja":
 		values.Set("language", language)
@@ -154,9 +162,31 @@ func (s *Server) discoverMedia(w http.ResponseWriter, r *http.Request) {
 			BackdropID: registerArtwork(item.BackdropPath, "w780", session.ID, unlock[0])})
 	}
 	// Recheck authorization after the external request, before releasing data.
-	if _, _, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now()); err != nil {
+	if _, _, err := s.store.DiscoveryCredential(r.Context(), session, unlock[0], time.Now()); err != nil || !s.discoveryLibraryAvailable(r.Context(), session, unlock[0], kind) {
 		writeProblem(w, 403, "Profile authorization changed", "")
 		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "page": page, "total_pages": min(max(result.TotalPages, 0), 20)})
+}
+
+func (s *Server) discoveryLibraryAvailable(ctx context.Context, session store.DeviceSession, unlock, kind string) bool {
+	mediaType := ""
+	switch kind {
+	case "movie":
+		mediaType = "movies"
+	case "series":
+		mediaType = "series"
+	default:
+		return false
+	}
+	libraries, err := s.store.ListVisibleLibraries(ctx, session, unlock, time.Now())
+	if err != nil {
+		return false
+	}
+	for _, library := range libraries {
+		if library.Universe == "video" && library.MediaType == mediaType {
+			return true
+		}
+	}
+	return false
 }
