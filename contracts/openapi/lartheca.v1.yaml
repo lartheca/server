@@ -1562,6 +1562,8 @@ paths:
                   download_speed: { type: integer, minimum: 0, description: Bytes per second }
                   upload_speed: { type: integer, minimum: 0, description: Bytes per second }
                   active_downloads: { type: integer, minimum: 0 }
+                  download_progress: { type: number, minimum: 0, maximum: 1, description: Size-weighted progress of active downloads }
+                  eta_seconds: { type: integer, minimum: 0, description: Longest reported active download ETA when known }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: Unknown integration }
