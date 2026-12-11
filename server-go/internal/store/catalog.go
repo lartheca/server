@@ -40,16 +40,21 @@ type CatalogPage struct {
 	NextCursor *string       `json:"next_cursor"`
 }
 
-const catalogItemSelect = `
-	SELECT i.id,i.library_id,i.parent_id,i.kind,i.title,i.original_title,i.year,
+const catalogItemColumns = `i.id,i.library_id,i.parent_id,i.kind,i.title,i.original_title,i.year,
 	i.index_number,i.parent_index,i.overview,CAST(i.metadata AS TEXT),
 	EXISTS (SELECT 1 FROM media_files f WHERE f.media_item_id=i.id AND f.missing_since IS NULL),
-	g.can_play
+	g.can_play`
+
+const catalogItemFrom = `
 	FROM media_items i JOIN libraries l ON l.id=i.library_id
-	JOIN library_grants g ON g.library_id=l.id
+	JOIN library_grants g ON g.library_id=l.id`
+
+const catalogItemWhere = `
 	WHERE g.user_id=? AND l.enabled=? AND l.is_restricted=?
 	AND l.universe<>'adult' AND l.media_type IN ('movies','series','music','books','comics','manga','audiobooks')
-	AND i.kind<>'scene' AND `+catalogProfileGuard
+	AND i.kind<>'scene' AND ` + catalogProfileGuard
+
+const catalogItemSelect = "SELECT " + catalogItemColumns + catalogItemFrom + catalogItemWhere
 
 func catalogArgs(session DeviceSession, unlock string, now time.Time) ([]any, error) {
 	digest, err := OpaqueTokenDigest(unlock)
@@ -64,12 +69,13 @@ type catalogRow interface {
 	Scan(...any) error
 }
 
-func readCatalogItem(row catalogRow) (CatalogItem, error) {
+func readCatalogItem(row catalogRow, extra ...any) (CatalogItem, error) {
 	var item CatalogItem
 	var metadata string
-	err := row.Scan(&item.ID, &item.LibraryID, &item.ParentID, &item.Kind, &item.Title,
+	dest := []any{&item.ID, &item.LibraryID, &item.ParentID, &item.Kind, &item.Title,
 		&item.Original, &item.Year, &item.Index, &item.ParentIndex, &item.Overview, &metadata,
-		&item.Available, &item.CanPlay)
+		&item.Available, &item.CanPlay}
+	err := row.Scan(append(dest, extra...)...)
 	if err == nil && (item.Kind == "movie" || item.Kind == "series") {
 		item.TMDB = catalogTMDB(metadata)
 	}
