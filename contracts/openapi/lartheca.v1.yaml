@@ -361,6 +361,10 @@ paths:
         - name: language
           in: query
           schema: { type: string, default: en, enum: [en, fr, de, es, it, pt, nl, ja] }
+        - name: acquisition_tmdb_id
+          in: query
+          description: Optionally reconcile an imported Radarr movie against an exact indexed file in this movie library
+          schema: { type: integer, minimum: 1, maximum: 2147483647 }
         - name: X-Lartheca-Profile-Unlock
           in: header
           required: true
@@ -384,6 +388,8 @@ paths:
                   tmdb_unmatched: { type: integer, minimum: 0 }
                   tmdb_deferred: { type: integer, minimum: 0 }
                   tmdb_errors: { type: integer, minimum: 0 }
+                  acquisition_reconciliation: { type: string, enum: [available, unavailable, ambiguous, file_unconfirmed, path_not_indexed, existing_association, association_not_changed] }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
