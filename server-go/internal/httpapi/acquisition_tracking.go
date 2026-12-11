@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -45,8 +46,11 @@ func queueState(row acquisitionQueueRow) string {
 	}
 }
 
+// Long sentinel ETAs from download clients are not meaningful predictions.
+const maxAcquisitionETA = 7 * 24 * time.Hour
+
 func queueETA(row acquisitionQueueRow, now time.Time) (float64, bool) {
-	if end, err := time.Parse(time.RFC3339Nano, row.ETA); err == nil && end.After(now) {
+	if end, err := time.Parse(time.RFC3339Nano, row.ETA); err == nil && end.After(now) && end.Sub(now) <= maxAcquisitionETA {
 		return end.Sub(now).Seconds(), true
 	}
 	// .NET TimeSpan format: [days.]hh:mm:ss[.fraction].
@@ -71,7 +75,7 @@ func queueETA(row acquisitionQueueRow, now time.Time) (float64, bool) {
 		return 0, false
 	}
 	total := h*3600 + m*60 + sec
-	return total, total > 0 && total < 8640000
+	return total, !math.IsNaN(total) && !math.IsInf(total, 0) && total > 0 && total <= maxAcquisitionETA.Seconds()
 }
 
 // Only records explicitly associated with this provider entity contribute.
