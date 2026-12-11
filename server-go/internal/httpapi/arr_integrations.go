@@ -369,7 +369,22 @@ func (s *Server) requestAcquisition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cfg.automatic {
-		cfg, err = cfg.resolveAcquisitionDefaults(ctx)
+		libraries, err := s.store.ListManagedLibraries(ctx, session, unlock, time.Now())
+		if err != nil {
+			writeProblem(w, 403, "Library configuration unavailable", "")
+			return
+		}
+		mediaType := "movies"
+		if kind == "series" {
+			mediaType = "series"
+		}
+		var paths []string
+		for _, library := range libraries {
+			if library.Enabled && !library.Restricted && library.MediaType == mediaType {
+				paths = append(paths, library.Paths...)
+			}
+		}
+		cfg, err = cfg.resolveAcquisitionDefaults(ctx, paths)
 		if err != nil {
 			writeProblem(w, 409, "No unambiguous root folder or compatible quality profile in the acquisition service", "")
 			return
