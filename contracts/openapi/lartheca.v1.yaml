@@ -569,6 +569,7 @@ paths:
                   backdrop_id: { type: string }
                   rating: { type: number }
                   trailer_key: { type: string, description: Validated YouTube video identifier or empty string }
+                  trailer_language: { type: string, description: Selected trailer language or empty string }
                   can_request: { type: boolean, description: Administrator request capability for the configured acquisition service }
                   genres: { type: array, items: { type: string } }
                   studios: { type: array, items: { type: string } }
@@ -1084,6 +1085,47 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /profile/language:
+    parameters:
+      - name: X-Lartheca-Profile-Unlock
+        in: header
+        required: true
+        schema: { type: string }
+    get:
+      tags: [auth]
+      operationId: getCurrentProfileLanguage
+      summary: Read the unlocked profile language preference
+      responses:
+        "200":
+          description: Language preference (empty inherits server default)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [language]
+                properties:
+                  language: { type: string, enum: ["", en, fr, de, es, it, pt, nl, ja] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [auth]
+      operationId: setCurrentProfileLanguage
+      summary: Set the unlocked profile language preference
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [language]
+              properties:
+                language: { type: string, enum: ["", en, fr, de, es, it, pt, nl, ja] }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /profiles/{profileId}/unlock:
     post:
       tags: [profiles]
@@ -1447,6 +1489,7 @@ paths:
                   root_folder: { type: string }
                   quality_profile_id: { type: integer }
                   allow_private_http: { type: boolean }
+                enable_requests: { type: boolean, description: Explicit administrator opt-in for Radarr or Sonarr requests }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
