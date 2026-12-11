@@ -13,8 +13,8 @@ import (
 var downloadSizeReadSlots = make(chan struct{}, 2)
 
 type automaticQualityItem struct {
-	ID      int                    `json:"id"`
-	Allowed bool                   `json:"allowed"`
+	ID      int  `json:"id"`
+	Allowed bool `json:"allowed"`
 	Quality *struct {
 		ID         int    `json:"id"`
 		Name       string `json:"name"`
