@@ -44,6 +44,7 @@ if ! mkdir "$lock" 2>/dev/null; then
     exit 1
 fi
 run_dir=""
+cache_dir=""
 
 # Short, private paths avoid macOS Unix-socket path-length limits.
 engine_pid=""
@@ -58,6 +59,9 @@ cleanup() {
         wait "$engine_pid" 2>/dev/null || true
     fi
     if [ -n "$run_dir" ]; then rm -rf -- "$run_dir"; fi
+    # Only remove the unique cache created by this invocation, after both
+    # processes have exited. Never sweep the configured cache root.
+    if [ -n "$cache_dir" ]; then rm -rf -- "$cache_dir"; fi
     rmdir "$lock"
 }
 trap cleanup EXIT
@@ -65,11 +69,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$state/config" "$state/transcode"
 run_dir="$(mktemp -d /tmp/lartheca-native.XXXXXXXX)"
+cache_dir="$(mktemp -d "$state/transcode/run.XXXXXXXX")"
 
 # Do not inherit Docker-specific filesystem paths from a developer shell.
 export LARTHECA_CONFIG_DIR="$state/config"
 export LARTHECA_MEDIA_DIR="$media"
-export LARTHECA_TRANSCODE_DIR="$state/transcode"
+export LARTHECA_TRANSCODE_DIR="$cache_dir"
 export LARTHECA_MIGRATIONS_DIR="$root/migrations"
 export LARTHECA_ENGINE_SOCKET="$run_dir/engine.sock"
 export LARTHECA_API_SOCKET="$run_dir/api.sock"
@@ -85,6 +90,7 @@ echo "Building native engine and API..."
 
 echo "Native state: $state"
 echo "Media: $media"
+echo "Temporary HLS cache: $cache_dir"
 echo "Hardware detection: automatic unless explicitly overridden"
 "$root/stream-rust/target/release/lartheca-engine" &
 engine_pid=$!

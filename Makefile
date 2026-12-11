@@ -1,4 +1,4 @@
-.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test video-apple-test test-native-import
+.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test video-apple-test video-apple-selftest test-native-import
 
 all: check
 
@@ -73,3 +73,7 @@ video-apple-test:
 ## Offline importer regression test, with a stub Docker inspection command.
 test-native-import:
 	bash scripts/test-native-import.sh
+
+## Generate disposable SDR samples and run the Apple matrix for both inputs.
+video-apple-selftest:
+	bash scripts/test-apple-video.sh

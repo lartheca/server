@@ -10,6 +10,8 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Isolate native launcher HLS cache in a private per-run directory and remove that directory after both server processes stop. Add `make video-apple-selftest` to generate disposable H.264 and HEVC SDR fixtures and run the no-fallback Apple acceptance matrix for each input codec.
+
 - Bound each unpublished HLS startup attempt to 60 seconds and apply the existing staged fallback on timeout, not only on nonzero process exit. Never change encoder after publication. Clean up the private job directory when initial permissions cannot be set.
 
 - Native Apple SDR playback automatically attempts VideoToolbox surface scaling (`scale_vt`) when available, with staged fallback. Experimental Apple HDR tone mapping uses `scale_vt` color conversion on compatible HEVC sources, followed by download and 8-bit SDR formatting; CPU tone mapping remains the default. Added command and fallback tests and extended the real-device matrix. Apple hardware and color accuracy are not yet validated.

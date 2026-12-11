@@ -84,7 +84,7 @@ By default, the launcher uses:
 
 - `../dev/native/config` for the native database, identity and vault (a separate development instance).
 - `../dev/media` for the existing media files.
-- `../dev/native/transcode` for temporary HLS data.
+- `../dev/native/transcode/run.*` for a private per-launch HLS cache, removed on normal launcher shutdown. A crash or forced kill can leave an orphan directory; remove it only when native mode is stopped.
 - A private temporary Unix-socket directory, removed at shutdown.
 
 Override the native state root with `LARTHECA_NATIVE_STATE_DIR` or the media root with `LARTHECA_NATIVE_MEDIA_DIR`. The launcher deliberately does **not** automatically copy or rewrite the existing Docker database. A fresh native instance has a different iroh identity and requires pairing again. To preserve an existing default SQLite installation, stop Docker and run the explicit offline importer below before first starting native mode. Do not share a live database or identity between two instances.
@@ -107,10 +107,11 @@ The importer uses the host's `sqlite3` backup command to copy the database inclu
 
 ```sh
 make test-native-import
+make video-apple-selftest
 LARTHECA_TEST_SDR_SAMPLE=/absolute/path/sdr-test.mkv make video-apple-test
 ```
 
-The importer regression uses disposable SQLite fixtures and a stub Docker command, not the operator's data. The Apple test requires a 4–20 second, at least 480p, 8-bit SDR H.264 or HEVC clip. It first requests hardware decoder surfaces explicitly and downloads them to NV12, then exercises native surface scaling with the production HLS command builder for both codecs and single/adaptive outputs without the production fallback. It checks decoding and rendition alignment; it does not establish zero-copy processing or perceptual quality.
+The importer regression uses disposable SQLite fixtures and a stub Docker command, not the operator's data. The Apple self-test generates 5-second H.264 and HEVC SDR clips and runs the strict hardware matrix for each input; it requires `scale_vt`, libx264 and libx265 in the installed FFmpeg and fails rather than hiding unsupported hardware. It does not touch the media library. The Apple test requires a 4–20 second, at least 480p, 8-bit SDR H.264 or HEVC clip. It first requests hardware decoder surfaces explicitly and downloads them to NV12, then exercises native surface scaling with the production HLS command builder for both codecs and single/adaptive outputs without the production fallback. It checks decoding and rendition alignment; it does not establish zero-copy processing or perceptual quality.
 
 ## Configuration
 
