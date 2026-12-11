@@ -2304,12 +2304,17 @@ components:
         name: { type: string, minLength: 1, maxLength: 64 }
         media_type: { type: string, enum: [movies, series, music, books, comics, manga, audiobooks] }
         paths:
+          description: Existing absolute server folders or paths relative to the configured media root; traversal and symlinks are rejected.
           type: array
           minItems: 1
           maxItems: 16
           uniqueItems: true
           items: { type: string, maxLength: 1024 }
         enabled: { type: boolean }
+        is_restricted:
+          type: boolean
+          default: false
+          description: Reserve a private root only; requires enabled=false and grants no profile access.
     ManagedLibrary:
       allOf:
         - $ref: "#/components/schemas/Library"
