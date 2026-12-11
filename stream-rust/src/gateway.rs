@@ -161,10 +161,19 @@ impl Gateway {
         // Removes every value, whatever the case the client wrote it in.
         req.headers_mut().remove(DEVICE_HEADER);
         if req.uri().path().starts_with("/stream/") {
+            if !self.authorize_media(&req, device).await {
+                return Response::builder()
+                    .status(StatusCode::NOT_FOUND)
+                    .body(Body::empty())
+                    .unwrap();
+            }
             return match self.media.call(req).await {
                 Ok(resp) => resp,
                 Err(never) => match never {},
             };
+        }
+        if req.uri().path().starts_with("/internal/") {
+            return Response::builder().status(StatusCode::NOT_FOUND).body(Body::empty()).unwrap();
         }
         req.headers_mut().insert(DEVICE_HEADER, device);
         match self.forward(req).await {
@@ -174,6 +183,42 @@ impl Gateway {
                 api_unavailable()
             }
         }
+    }
+
+    // Ask Go before every media request. No API response body is exposed.
+    async fn authorize_media(&self, req: &Request<Incoming>, device: HeaderValue) -> bool {
+        let path = req.uri().path();
+        let Some((id, asset)) = path.strip_prefix("/stream/").and_then(|p| p.split_once('/')) else {
+            return false;
+        };
+        if asset != "file" && !crate::transcode::valid_hls_asset(asset) {
+            return false;
+        }
+        if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return false;
+        }
+        let mut uri = format!("/internal/playback/{id}/authorize");
+        if let Some(q) = req.uri().query() {
+            uri.push('?');
+            uri.push_str(q);
+        }
+        let mut builder = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(HOST, API_HOST)
+            .header(DEVICE_HEADER, device);
+        for value in req.headers().get_all(axum::http::header::AUTHORIZATION).iter() {
+            builder = builder.header(axum::http::header::AUTHORIZATION, value);
+        }
+        let Ok(check) = builder.body(Body::empty()) else { return false; };
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            let socket = UnixStream::connect(&self.api_socket).await?;
+            let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
+            tokio::spawn(async move { let _ = conn.await; });
+            let response = sender.send_request(check).await?;
+            Ok::<bool, anyhow::Error>(response.status() == StatusCode::NO_CONTENT)
+        }).await;
+        matches!(result, Ok(Ok(true)))
     }
 
     /// Sends `req` to server-go on a fresh connection to its socket. Bodies
@@ -255,7 +300,7 @@ mod tests {
         bodies: Arc<Mutex<Vec<Vec<u8>>>>,
     }
 
-    async fn echo(State(api): State<FakeApi>, req: Request) -> Vec<u8> {
+    async fn echo(State(api): State<FakeApi>, req: Request) -> Response<Body> {
         let (parts, body) = req.into_parts();
         let body: Bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
         let seen = Seen {
@@ -268,7 +313,10 @@ mod tests {
         };
         api.seen.lock().unwrap().push(seen.clone());
         api.bodies.lock().unwrap().push(body.to_vec());
-        serde_json::to_vec(&seen).unwrap()
+        if seen.path.starts_with("/internal/playback/") {
+            return Response::builder().status(StatusCode::NO_CONTENT).body(Body::empty()).unwrap();
+        }
+        Response::new(Body::from(serde_json::to_vec(&seen).unwrap()))
     }
 
     fn values(headers: &HeaderMap, name: &str) -> Vec<String> {
@@ -350,13 +398,13 @@ mod tests {
         }
     }
 
-    struct Response {
+    struct WireResponse {
         status: u16,
         headers: Vec<(String, String)>,
         body: Vec<u8>,
     }
 
-    impl Response {
+    impl WireResponse {
         fn header(&self, name: &str) -> Option<&str> {
             self.headers
                 .iter()
@@ -375,7 +423,7 @@ mod tests {
         headers: &[(&str, &str)],
         body: &[u8],
         stop_after: Option<usize>,
-    ) -> anyhow::Result<Response> {
+    ) -> anyhow::Result<WireResponse> {
         let mut head = format!("{method} {path} HTTP/1.1\r\nHost: lartheca\r\n");
         for (k, v) in headers {
             head += &format!("{k}: {v}\r\n");
@@ -390,7 +438,7 @@ mod tests {
         head: String,
         body: &[u8],
         stop_after: Option<usize>,
-    ) -> anyhow::Result<Response> {
+    ) -> anyhow::Result<WireResponse> {
         let exchange = async {
             let (mut send, mut recv) = conn.open_bi().await.context("open stream")?;
             let mut req = head;
@@ -423,7 +471,7 @@ mod tests {
                         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
                 })
                 .collect();
-            let mut resp = Response {
+            let mut resp = WireResponse {
                 status,
                 headers,
                 body: Vec::new(),
@@ -584,7 +632,10 @@ mod tests {
         .unwrap();
         assert_eq!(resp.status, 206);
         assert_eq!(resp.body, &data[..1024]);
-        assert!(api.seen.lock().unwrap().is_empty());
+        let seen = api.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].path, format!("/internal/playback/{id}/authorize"));
+        assert_eq!(seen[0].devices, vec![h.client.id().to_string()]);
         h.shutdown().await;
     }
 
@@ -592,6 +643,7 @@ mod tests {
     async fn seek_stops_stream_and_next_range_answers() {
         let sessions = Sessions::new();
         let h = Harness::start(sessions.clone()).await;
+        let _api = fake_api(&h.api_socket);
         let data = pattern(4 << 20);
         let file = h.media_root.join("film.mkv");
         std::fs::write(&file, &data).unwrap();
@@ -621,6 +673,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn media_denied_without_authorization_service() {
+        let sessions = Sessions::new();
+        let h = Harness::start(sessions.clone()).await;
+        let file = h.media_root.join("film.mkv");
+        std::fs::write(&file, b"private").unwrap();
+        let id = sessions.open("tok".into(), file, Mode::DirectPlay).await;
+        let conn = h.connect().await;
+        let response = request(&conn, "GET", &format!("/stream/{id}/file?token=tok"), &[], b"", None).await.unwrap();
+        assert_eq!(response.status, 404);
+        assert!(response.body.is_empty());
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
     async fn wrong_alpn_is_refused() {
         let h = Harness::start(Sessions::new()).await;
         let attempt = tokio::time::timeout(STEP, h.client.connect(h.server_addr(), b"other/1"))
@@ -634,6 +700,7 @@ mod tests {
     async fn stalled_stream_does_not_block_shutdown() {
         let sessions = Sessions::new();
         let h = Harness::start(sessions.clone()).await;
+        let _api = fake_api(&h.api_socket);
         // Larger than the stream's flow-control window: it cannot finish unread.
         let file = h.media_root.join("big.mkv");
         std::fs::write(&file, pattern(16 << 20)).unwrap();

@@ -1,4 +1,6 @@
 use std::process::Stdio;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 
 use iroh::Endpoint;
 use iroh_tickets::Ticket;
@@ -20,6 +22,10 @@ pub struct Engine {
     cfg: Config,
     sessions: Sessions,
     endpoint: Endpoint,
+    transcode_slots: Arc<Semaphore>,
+    hardware: Arc<tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>>,
+    hardware_hevc: Arc<tokio::sync::OnceCell<Vec<crate::hardware::Encoder>>>,
+    apple_scale: tokio::sync::OnceCell<bool>,
 }
 
 impl Engine {
@@ -28,7 +34,38 @@ impl Engine {
             cfg,
             sessions,
             endpoint,
+            transcode_slots: Arc::new(Semaphore::new(1)),
+            hardware: Arc::new(tokio::sync::OnceCell::new()),
+            hardware_hevc: Arc::new(tokio::sync::OnceCell::new()),
+            apple_scale: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// Warm the same per-codec cache used by playback. Health never waits
+    /// on slow GPU probes and concurrent playback shares the result.
+    pub fn warm_hardware(&self) {
+        if !self.cfg.transcoding_enabled || crate::hardware::policy() == "software" {
+            return;
+        }
+        let h264 = Arc::clone(&self.hardware);
+        let hevc = Arc::clone(&self.hardware_hevc);
+        tokio::spawn(async move {
+            h264.get_or_init(|| crate::hardware::detect(false)).await;
+            hevc.get_or_init(|| crate::hardware::detect(true)).await;
+        });
+    }
+
+    fn detected_accels(&self) -> Vec<i32> {
+        let mut result = Vec::new();
+        for encoder in self.hardware.get().into_iter().chain(self.hardware_hevc.get()).flatten() {
+            if let Some(accel) = encoder.accel() {
+                let value = accel as i32;
+                if !result.contains(&value) {
+                    result.push(value);
+                }
+            }
+        }
+        result
     }
 }
 
@@ -58,8 +95,7 @@ impl EngineService for Engine {
             version: env!("CARGO_PKG_VERSION").to_string(),
             ffmpeg_available: ffmpeg_available().await,
             transcoding_enabled: self.cfg.transcoding_enabled,
-            // Hardware detection lands with the transcoding pipeline.
-            hardware_accels: Vec::new(),
+            hardware_accels: self.detected_accels(),
         }))
     }
 
@@ -95,9 +131,7 @@ impl EngineService for Engine {
                         "transcoding is disabled on this server",
                     ));
                 }
-                return Err(Status::unimplemented(
-                    "HLS transcoding: not implemented yet",
-                ));
+                Mode::Hls
             }
             _ => return Err(Status::invalid_argument("mode must be set")),
         };
@@ -105,10 +139,100 @@ impl EngineService for Engine {
         let path = media_path::resolve(&self.cfg.media_dir, &req.path)
             .await
             .map_err(path_status)?;
-        let id = self.sessions.open(req.streaming_token, path, mode).await;
+        let id = match mode {
+            Mode::DirectPlay => self.sessions.open(req.streaming_token, path, mode).await,
+            Mode::Hls => {
+                if !matches!(req.video_codec.as_str(), "" | "h264" | "hevc" | "copy" | "h264_adaptive" | "hevc_adaptive" | "h264_burn" | "hevc_burn")
+                    || !matches!(req.audio_codec.as_str(), "" | "aac") {
+                    return Err(Status::invalid_argument("unsupported HLS options"));
+                }
+                let copy_video = req.video_codec == "copy";
+                let (info, hdr_details) = probe::probe_with_hdr(&self.cfg.ffprobe, &path).await.map_err(probe_status)?;
+                let first = info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32);
+                validate_start_position(req.start_position_ms, info.duration_ms, copy_video)?;
+                let audio_stream_index = selected_audio_index(req.audio_stream_index, &info)?;
+                let burn = matches!(req.video_codec.as_str(), "h264_burn" | "hevc_burn");
+                let tone_map = first.is_some_and(|s| s.hdr);
+                if tone_map && !hdr_details.static_base_compatible() {
+                    return Err(Status::invalid_argument("HDR source has no supported compatible base layer"));
+                }
+                if burn && (req.start_position_ms != 0 || !first.is_some_and(|s| !s.hdr)
+                    || hdr_details.dolby_vision || hdr_details.hdr10_plus) {
+                    return Err(Status::invalid_argument("bitmap subtitles require SDR HLS at offset zero"));
+                }
+                let selected_subtitle = selected_subtitle_index(req.subtitle_stream_index, &info, burn)?;
+                let (subtitle_stream_index, bitmap_subtitle_index) = if burn {
+                    (None, selected_subtitle)
+                } else {
+                    (selected_subtitle, None)
+                };
+                let hevc = matches!(req.video_codec.as_str(), "hevc" | "hevc_adaptive" | "hevc_burn");
+                let adaptive = matches!(req.video_codec.as_str(), "h264_adaptive" | "hevc_adaptive");
+                if adaptive && (!first.is_some_and(|s| s.height >= 480) || req.max_height < 480 || req.max_bitrate_bps < 1_500_000) {
+                    return Err(Status::invalid_argument("adaptive HLS requires at least 480p and 1500000 bps"));
+                }
+                if copy_video {
+                    if !first.is_some_and(|s| s.codec == "h264" && !s.hdr) {
+                        return Err(Status::failed_precondition("Direct Stream requires compatible SDR H.264 video"));
+                    }
+                }
+                let policy = crate::hardware::policy();
+                let hardware_adaptive = crate::hardware::adaptive_enabled(std::env::var("LARTHECA_HARDWARE_ADAPTIVE").ok().as_deref(), cfg!(target_os = "macos"));
+                let mut encoder = if copy_video || (adaptive && !hardware_adaptive) || policy == "software" {
+                    crate::hardware::Encoder::Software
+                } else {
+                    // H.264 support does not imply HEVC support on the same GPU.
+                    let cache = if hevc { &self.hardware_hevc } else { &self.hardware };
+                    let available = cache.get_or_init(|| crate::hardware::detect(hevc)).await;
+                    crate::hardware::select(available, &policy)
+                };
+                // The optional dynamic metadata filter uses Vulkan and a
+                // software encoder. Avoid mixing incompatible GPU contexts.
+                let dynamic_tone_map = tone_map && hdr_details.dynamic_candidate()
+                    && std::env::var("LARTHECA_DYNAMIC_HDR_TONE_MAPPING").as_deref() == Ok("true");
+                if dynamic_tone_map {
+                    encoder = crate::hardware::Encoder::Software;
+                }
+                // GPU tone mapping is opt-in until validated on real devices.
+                // Unknown metadata and unsupported backends use the CPU path.
+                let apple = encoder == crate::hardware::Encoder::VideoToolbox;
+                let scale_vt = apple && *self.apple_scale.get_or_init(crate::hardware::has_scale_vt).await;
+                let gpu_tone_map = tone_map
+                    && std::env::var("LARTHECA_GPU_TONE_MAPPING").as_deref() == Ok("true")
+                    && encoder.supports_tone_map(hdr_details)
+                    && (!apple || (scale_vt && first.is_some_and(|s| s.codec == "hevc")));
+                let apple_decode = apple && !tone_map && !burn && !copy_video
+                    && first.is_some_and(|s| matches!(s.codec.as_str(), "h264" | "hevc"));
+                let apple_surfaces = apple_decode && scale_vt;
+                let options = crate::transcode::HlsOptions {
+                    height: req.max_height,
+                    bitrate: req.max_bitrate_bps,
+                    copy_video,
+                    encoder,
+                    hevc,
+                    adaptive,
+                    tone_map,
+                    gpu_tone_map,
+                    dynamic_tone_map,
+                    apple_decode,
+                    apple_surfaces,
+                    audio_stream_index,
+                    subtitle_stream_index,
+                    bitmap_subtitle_index,
+                    start_position_ms: req.start_position_ms,
+                };
+                tracing::info!(codec = encoder.codec(hevc), ?encoder, adaptive, tone_map, gpu_tone_map, dynamic_tone_map, apple_decode, apple_surfaces, "HLS encoder selected");
+                let job = crate::transcode::start(self.transcode_slots.clone(), &path, options).await
+                    .map_err(|_| Status::failed_precondition("HLS job unavailable"))?;
+                self.sessions.open_hls(req.streaming_token, path, job).await
+            }
+        };
         tracing::info!(session = %id, ?mode, "playback session opened");
         Ok(Response::new(StartSessionResponse {
-            playback_path: format!("/stream/{id}/file"),
+            playback_path: match mode {
+                Mode::DirectPlay => format!("/stream/{id}/file"),
+                Mode::Hls => format!("/stream/{id}/index.m3u8"),
+            },
             session_id: id,
         }))
     }
@@ -159,6 +283,50 @@ impl EngineService for Engine {
         Ok(Response::new(MakeTicketResponse {
             ticket: t.encode_string(),
         }))
+    }
+}
+
+fn validate_start_position(position: i64, duration: i64, copy_video: bool) -> Result<(), Status> {
+    if position < 0 || position > 0 && (copy_video || duration <= 0 || position >= duration) {
+        return Err(Status::invalid_argument("invalid HLS start position"));
+    }
+    Ok(())
+}
+
+fn selected_subtitle_index(encoded: i32, info: &ProbeResponse, burn: bool) -> Result<Option<i32>, Status> {
+    if encoded == 0 {
+        return if burn { Err(Status::invalid_argument("bitmap subtitle required")) } else { Ok(None) };
+    }
+    if encoded < 0 {
+        return Err(Status::invalid_argument("invalid subtitle selection"));
+    }
+    let index = encoded - 1;
+    if info.streams.iter().any(|stream| stream.index == index
+        && stream.kind == crate::pb::StreamKind::Subtitle as i32
+        && if burn {
+            matches!(stream.codec.as_str(), "hdmv_pgs_subtitle" | "dvd_subtitle")
+        } else {
+            matches!(stream.codec.as_str(), "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text")
+        }) {
+        Ok(Some(index))
+    } else {
+        Err(Status::invalid_argument("requested subtitle type unavailable"))
+    }
+}
+
+fn selected_audio_index(encoded: i32, info: &ProbeResponse) -> Result<Option<i32>, Status> {
+    if encoded == 0 {
+        return Ok(None);
+    }
+    if encoded < 0 {
+        return Err(Status::invalid_argument("invalid audio stream index"));
+    }
+    let index = encoded - 1;
+    if info.streams.iter().any(|stream| stream.index == index
+        && stream.kind == crate::pb::StreamKind::Audio as i32) {
+        Ok(Some(index))
+    } else {
+        Err(Status::invalid_argument("requested audio stream unavailable"))
     }
 }
 
@@ -288,6 +456,55 @@ mod tests {
         assert!(!err.message().contains(good), "{}", err.message());
     }
 
+    #[test]
+    fn start_position_requires_encoded_hls_and_known_duration() {
+        assert!(validate_start_position(0, 0, true).is_ok());
+        assert!(validate_start_position(1999, 2000, false).is_ok());
+        for (position, duration, copy_video) in [
+            (-1, 2000, false), (2000, 2000, false),
+            (1, 0, false), (1, 2000, true),
+        ] {
+            assert_eq!(validate_start_position(position, duration, copy_video).unwrap_err().code(), Code::InvalidArgument);
+        }
+    }
+
+    #[test]
+    fn subtitle_selection_requires_text() {
+        let info = ProbeResponse {
+            streams: vec![
+                crate::pb::Stream { index: 0, kind: crate::pb::StreamKind::Subtitle as i32, codec: "subrip".into(), ..Default::default() },
+                crate::pb::Stream { index: 4, kind: crate::pb::StreamKind::Subtitle as i32, codec: "hdmv_pgs_subtitle".into(), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(selected_subtitle_index(0, &info, false).unwrap(), None);
+        assert_eq!(selected_subtitle_index(1, &info, false).unwrap(), Some(0));
+        assert_eq!(selected_subtitle_index(5, &info, true).unwrap(), Some(4));
+        assert!(selected_subtitle_index(0, &info, true).is_err());
+        assert!(selected_subtitle_index(1, &info, true).is_err());
+        for index in [-1, 5, 2] {
+            assert_eq!(selected_subtitle_index(index, &info, false).unwrap_err().code(), Code::InvalidArgument);
+        }
+    }
+
+    #[test]
+    fn audio_selection_requires_an_existing_audio_stream() {
+        let info = ProbeResponse {
+            streams: vec![
+                crate::pb::Stream { index: 0, kind: crate::pb::StreamKind::Audio as i32, ..Default::default() },
+                crate::pb::Stream { index: 1, kind: crate::pb::StreamKind::Video as i32, ..Default::default() },
+                crate::pb::Stream { index: 4, kind: crate::pb::StreamKind::Audio as i32, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(selected_audio_index(0, &info).unwrap(), None);
+        assert_eq!(selected_audio_index(1, &info).unwrap(), Some(0));
+        assert_eq!(selected_audio_index(5, &info).unwrap(), Some(4));
+        for invalid in [-1, 2, 3] {
+            assert_eq!(selected_audio_index(invalid, &info).unwrap_err().code(), Code::InvalidArgument);
+        }
+    }
+
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
     fn start(path: String, mode: PlaybackMode, token: &str) -> Request<StartSessionRequest> {
@@ -356,7 +573,7 @@ mod tests {
             ),
             (
                 start(f.clone(), PlaybackMode::HlsTranscode, TOKEN),
-                Code::Unimplemented,
+                Code::FailedPrecondition,
             ),
             (
                 start("/etc/passwd".into(), PlaybackMode::DirectPlay, TOKEN),

@@ -10,6 +10,98 @@ Every pull request that changes behavior, the API, the database schema or the Do
 
 ### Added
 
+- Fix the Rust gateway test harness response type shadowing the HTTP response used by its fake API, allowing the Apple acceptance tests to compile.
+
+- Accept legacy upload journals without an `indexed` field during native import, using the same false default as the Go recovery decoder. Preserve explicit boolean values and reject incompatible types; the original journals remain unchanged.
+
+- Fix native import on hosts where the Docker SQLite database cannot be opened read-only in WAL mode. Copy the stopped database and recovery sidecars into private writable staging, use Python's SQLite backup API there, validate and remap the copy, and report the failing stage. Regression fixture includes committed WAL data.
+
+- Fix Docker-to-native import of existing completed and pending upload journals: validate identifiers and canonical paths, copy records to the staging directory and remap their root/temp fields without modifying the source or media. Python 3 is required only when journals exist; malformed journals still prevent publication of the native copy.
+
+- Validate generated Apple SDR fixtures for codec, dimensions, 8-bit pixel format and BT.709 signaling before running hardware tests. The Apple output matrix also checks rendition height and decoded pixel format.
+
+- Isolate native launcher HLS cache in a private per-run directory and remove that directory after both server processes stop. Add `make video-apple-selftest` to generate disposable H.264 and HEVC SDR fixtures and run the no-fallback Apple acceptance matrix for each input codec.
+
+- Bound each unpublished HLS startup attempt to 60 seconds and apply the existing staged fallback on timeout, not only on nonzero process exit. Never change encoder after publication. Clean up the private job directory when initial permissions cannot be set.
+
+- Native Apple SDR playback automatically attempts VideoToolbox surface scaling (`scale_vt`) when available, with staged fallback. Experimental Apple HDR tone mapping uses `scale_vt` color conversion on compatible HEVC sources, followed by download and 8-bit SDR formatting; CPU tone mapping remains the default. Added command and fallback tests and extended the real-device matrix. Apple hardware and color accuracy are not yet validated.
+
+- Add an explicit native Apple SDR hardware acceptance matrix (hardware decoder surfaces, H.264/HEVC single/adaptive outputs, alignment and decoding) and a disposable SQLite importer regression test with a stub Docker inspection command. Neither test runs against operator data.
+
+- Add an explicit offline Docker-to-native SQLite importer for the default development layout. It uses a read-only SQLite backup, remaps catalogue path prefixes in the copy, preserves server identity/vault keys, validates integrity, refuses existing native data or unresolved upload journals, and shares a native-state lock with the launcher. Docker source data is not rewritten.
+
+- Native Apple HLS automatically attempts VideoToolbox adaptive H.264/HEVC encoding and SDR H.264/HEVC hardware decoding. Failed startup retries CPU decoding before falling back to software encoding. Added command/fallback tests and Apple hardware acceptance backend; HDR conversion still uses CPU and real-device validation is pending.
+
+- Add a foreground native macOS development launcher (`make run-native`) that builds and supervises both existing processes, reuses the host media directory, keeps native state separate from Docker, uses private Unix sockets and stops both processes on exit. Native runs can automatically use Apple VideoToolbox without container GPU passthrough.
+
+- Automatic per-codec hardware discovery warms the playback cache at startup, reports the detected H.264/HEVC backend union to engine health, and logs selected encoders. VideoToolbox probes and HLS explicitly disallow implicit software encoding. Native runs can set an absolute `LARTHECA_TRANSCODE_DIR`; Docker keeps `/transcode`.
+
+- Opt-in real-device video acceptance tests and Make targets exercise the production hardware command builder without fallback for VAAPI, QSV and NVENC, including H.264/HEVC, single/adaptive delivery, decoded output and SDR signaling. A separate Vulkan/libplacebo dynamic HDR smoke test is available; real device execution is required.
+
+- HDR inspection checks Dolby Vision profile/base-layer compatibility and samples frame metadata for HDR10+. HLS rejects detected incompatible Dolby Vision rather than applying a generic HDR10 transform; compatible bases can use static SDR conversion. Optional Vulkan/libplacebo conversion for compatible profile 8 and HDR10+ has pre-publication static fallback; dynamic metadata fidelity is not validated. CPU SDR conversion removes inherited frame side data.
+
+- Embedded PGS and VobSub bitmap subtitles can be explicitly burned into SDR single-rendition H.264 or HEVC HLS (`subtitle_mode=burn`). The video is composited before encoding; no WebVTT path is returned. HDR, adaptive and nonzero-offset bitmap compositing remain unsupported. Added a synthetic PGS pixel-level regression test.
+
+- Experimental hardware adaptive H.264/HEVC encoding for VAAPI, QSV and NVENC (opt in with `LARTHECA_HARDWARE_ADAPTIVE=true`), with codec-specific forced IDR options, shared cache accounting and staged pre-publication fallback. Adaptive jobs check common segment durations before publication and final segment counts on completion. Real-device switching validation remains pending.
+
+- Experimental GPU HDR-to-SDR conversion for VAAPI, Intel QSV and NVIDIA OpenCL/NVENC, gated by detected HDR metadata and `LARTHECA_GPU_TONE_MAPPING=true`. Startup fallback proceeds through CPU tone mapping plus GPU encoding, then software encoding. Decoding remains on CPU. Dynamic HDR metadata and real GPU validation are pending.
+
+- HLS playlist rewriting validates generated tags, rendition-specific segment names and initialization maps before inserting streaming tokens. Unknown URI-bearing tags and cross-rendition references fail closed.
+
+- Automatic playback can select HEVC fMP4 HLS when the client explicitly advertises `hls_fmp4` and HEVC but lacks H.264. H.264 remains preferred for HLS and compatible native playback is unchanged.
+
+- Opt-in adaptive HEVC HLS adds two software fMP4 variants with aligned closed GOPs, separate hvc1 initialization files and variant-specific authenticated map rewriting. Hardware adaptive encoding and measured peak bandwidth remain pending.
+
+- Resumed HLS sessions now rebase extracted WebVTT timestamps to the requested source offset, discard expired cues and clip cues overlapping the start. Inline karaoke timestamps remain unsupported for resumed sessions.
+
+- HLS checks the combined cache footprint again on process completion, fails closed when the cache cannot be inspected, and reports a terminal job as HTTP 410 instead of indefinitely asking clients to retry. The single session slot remains reserved until cleanup to bound retained output.
+
+- Opt-in adaptive H.264 HLS: two software MPEG-TS renditions with aligned keyframes, a master playlist and authenticated variant playlists/segments. The renditions share one process and cache budget; hardware/HEVC adaptive encoding and measured peak bandwidth remain pending.
+
+- Device-bound GET/PUT video progress endpoints persist position and completion per unlocked profile in the existing profile_progress table. Movie and episode access is checked in the same SQL statement; absent progress reads as zero and incomplete. Clients can use the saved position when starting a new HLS session.
+
+- HLS and Direct Stream can extract an explicitly selected embedded text subtitle as a bounded WebVTT resource, returned separately to the player and protected by the same device-bound streaming authorization. Automatic playback honors selection; bitmap subtitles, styling preservation and nonzero source offsets with subtitles remain unsupported.
+
+- Fixed automatic playback validation to check selected audio after examining all streams, regardless of stream order.
+
+- Encoded HLS sessions can start at a requested source offset in milliseconds, including automatic playback mode. Nonzero offsets are validated against the probed duration and use accurate FFmpeg input seeking; remux and Direct Play remain client-seek paths. Persistent profile progress is not part of this change.
+
+- HDR-to-SDR transcoding can use the selected hardware encoder after CPU tone mapping. VAAPI/QSV upload NV12 frames, while NVENC/VideoToolbox accept NV12 in system memory. Startup failures still retry in software. Added PQ and HLG software HLS color metadata regression tests; full GPU tone mapping remains pending.
+
+- Playback accepts an optional absolute audio stream index from the probe response in HLS, Direct Stream and automatic mode. The engine validates the selected stream before encoding AAC; omitting the index retains the first-track default. Direct Play leaves audio selection to the player.
+
+- Failed hardware HLS startup retries once in software before publishing any playlist or segment. Partial output is discarded first; once assets are published, the encoder never changes within that session.
+
+- HLS regression tests exercise the real software FFmpeg command for H.264 MPEG-TS and HEVC fragmented MP4, including playlist and codec checks. Transcoding ignores attached cover art and explicitly signals BT.709 limited-range SDR after tone mapping.
+
+- HEVC HLS can use VAAPI, QSV, NVENC or VideoToolbox after an independent HEVC encode probe. Unsupported accelerators fall back to libx265; HDR tone mapping remains software-only. Real-device and runtime failure recovery validation are pending.
+
+- Automatic playback now selects SDR H.264 HLS with tone mapping for HDR sources when native Direct Play is incompatible and the client supports HLS, H.264 and AAC. HDR video is never copied through Direct Stream.
+
+- Explicit software HEVC HLS output using fragmented MP4, with authenticated initialization and media segments. HDR input is tone-mapped to SDR for transcoding; native Direct Play remains unchanged. GPU HEVC, Dolby Vision and HDR10+ validation are pending.
+
+- Runtime H.264 hardware encoder checks and operator-selectable GPU encoding for HLS; software selected when the requested accelerator is unavailable. Actual GPU deployments and runtime failure recovery require validation.
+
+- Direct playback API and FFprobe for authorized local videos. Device-bound streaming grants are checked by Go before each Rust gateway media request; stopping playback invalidates the grant. HLS and active-stream revocation remain pending.
+
+- Live local operator scan and activation commands over a separate permission-0600 Unix socket; shares the API library operation lock and is not exposed through iroh or TCP.
+
+- Local operator CLI for creating, listing, enabling and disabling libraries with explicit administrator ownership. Requires trusted container shell access; not exposed over HTTP. Scan remains an authenticated API operation.
+
+- Private upload journal under the configuration volume; synced offsets and restart recovery of partial uploads, including recovery after publication before completion is recorded. Automatic indexing and scheduled expiry cleanup remain pending.
+
+- Opt-in administrator video uploads over binary chunks (512 KiB, up to 100 GiB per file), device/account ownership, SHA-256 verification and no-clobber publication. Upload state is process-local; server restart recovery, automatic indexing, disk quotas and scheduled cleanup remain pending. Keep media mounts read-only unless uploads are explicitly needed.
+
+- Grant-filtered local catalogue with paginated library items, media details, direct child traversal and indexed file availability; no storage paths exposed. Streaming authorization remains pending.
+
+- Bounded administrator-triggered movie/series scans and profile-authorized enabled library listing; scanner rejects symbolic links and separates movie from episode classification. Item listing and playback authorization remain pending.
+
+- Administrator library registration with canonical local roots, non-destructive activation and explicit creator grants. Dual-dialect migration 0005. Catalog access, scanning and playback integration remain pending.
+
+- Current integration snapshot (2026-12-10): secondary profile CRUD/avatar, ordinary-account administration, device session counts/activity, versioned appearance assets, AES-256-GCM provider vault, TMDB/Fanart.tv credential save/delete/status and live connection checks, TMDB movie/series discovery and search. Discovery denies age-restricted profiles; requests remain disabled. Local credential UI and connection tests reported working; latest discovery, PostgreSQL and server CI remain unverified. Earlier entries below describe their original implementation stages, not current limitations.
+
+- Versioned server appearance document, dual-dialect migration, authenticated retrieval and administrator-only publication with optimistic concurrency. Asset references remain disabled until asset storage is implemented.
+
 - Administrator-issued pairing tickets and invitations, with bounded lifetime and use counts, engine ticket encoding, and atomic redemption. Pairing may lock a device to an existing account; invitations create an ordinary account and main profile with an account-locked device. Revoked devices cannot redeem tickets. Dual-dialect persistence tests added.
 
 - Account-scoped profile listing and session-bound profile unlocks (maximum 15 minutes), including PIN-free profile selection. Device administration endpoints require a main-profile unlock header and administrator or delegated permissions. Full bootstrap-to-device-revocation HTTP integration test added; account-level throttling and concurrent authorization hardening remain pending.

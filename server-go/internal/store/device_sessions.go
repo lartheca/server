@@ -86,3 +86,19 @@ func (s *Store) RevokeDeviceSession(ctx context.Context, nodeID, token string, n
 	`), timeArg(now), digest, nodeID)
 	return err
 }
+
+// RecordDeviceActivity coalesces authenticated activity writes to one per minute.
+// This is an observation timestamp, not a live connection or heartbeat.
+func (s *Store) RecordDeviceActivity(ctx context.Context, session DeviceSession, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, s.q(`
+		UPDATE devices SET last_seen_at = ?
+		WHERE id = ? AND status = 'approved'
+		AND (last_seen_at IS NULL OR last_seen_at < ?)
+		AND EXISTS (SELECT 1 FROM device_sessions x JOIN users u ON u.id = x.user_id
+		 WHERE x.id = ? AND x.device_id = devices.id AND x.user_id = ?
+		 AND x.revoked_at IS NULL AND x.expires_at > ?
+		 AND (devices.locked_user_id IS NULL OR devices.locked_user_id = u.id)
+		 AND u.disabled_at IS NULL AND (u.expires_at IS NULL OR u.expires_at > ?))
+	`), timeArg(now), session.DeviceID, timeArg(now.Add(-time.Minute)), session.ID, session.UserID, timeArg(now), timeArg(now))
+	return err
+}

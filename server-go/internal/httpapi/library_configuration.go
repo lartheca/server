@@ -1,0 +1,149 @@
+package httpapi
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/lartheca/server/server-go/internal/store"
+)
+
+// EnableMediaRoot configures the same media mount used by the Rust engine.
+func (s *Server) EnableMediaRoot(root string) {
+	s.mediaRoot = root
+}
+
+// canonicalLibraryPaths rejects non-directory roots and symlink aliases.
+// The scanner and engine must also enforce confinement when accessing files.
+func canonicalLibraryPaths(root string, paths []string) ([]string, error) {
+	if root == "" || len(paths) < 1 || len(paths) > 16 {
+		return nil, store.ErrLibraryInvalid
+	}
+	base, err := filepath.EvalSymlinks(root)
+	if err != nil || !filepath.IsAbs(base) {
+		return nil, store.ErrLibraryInvalid
+	}
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if len(path) > 1024 || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+			return nil, store.ErrLibraryInvalid
+		}
+		canonical, err := filepath.EvalSymlinks(path)
+		if err != nil || canonical != path {
+			return nil, store.ErrLibraryInvalid
+		}
+		rel, err := filepath.Rel(base, canonical)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			return nil, store.ErrLibraryInvalid
+		}
+		info, err := os.Stat(canonical)
+		if err != nil || !info.IsDir() {
+			return nil, store.ErrLibraryInvalid
+		}
+		out = append(out, canonical)
+	}
+	return out, nil
+}
+
+func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.mainSession(w, r)
+	if !ok {
+		return
+	}
+	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
+	if r.Method == http.MethodGet {
+		items, err := s.store.ListManagedLibraries(r.Context(), session, unlock, time.Now())
+		if err != nil {
+			libraryConfigurationError(w, err)
+			return
+		}
+		writeJSON(w, 200, items)
+		return
+	}
+	if !s.libraryMu.TryLock() {
+		writeProblem(w, 409, "Library operation in progress", "")
+		return
+	}
+	defer s.libraryMu.Unlock()
+	// Check administrator authority before touching the filesystem.
+	if _, err := s.store.ProviderCredentialStatus(r.Context(), session, unlock, "tmdb", time.Now()); err != nil {
+		libraryConfigurationError(w, err)
+		return
+	}
+	var in struct {
+		Name string `json:"name"`
+		MediaType string `json:"media_type"`
+		Paths []string `json:"paths"`
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeAccess(w, r, &in) {
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 64 ||
+		strings.IndexFunc(in.Name, unicode.IsControl) >= 0 ||
+		in.Enabled == nil || store.LibraryUniverse(in.MediaType) == "" {
+		libraryConfigurationError(w, store.ErrLibraryInvalid)
+		return
+	}
+	paths, err := canonicalLibraryPaths(s.mediaRoot, in.Paths)
+	if err != nil {
+		libraryConfigurationError(w, err)
+		return
+	}
+	result, err := s.store.CreateManagedLibrary(r.Context(), session, unlock, in.Name, in.MediaType, paths, *in.Enabled, time.Now())
+	if err != nil {
+		libraryConfigurationError(w, err)
+		return
+	}
+	writeJSON(w, 201, result)
+}
+
+func (s *Server) setLibraryEnabled(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.mainSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.libraryMu.TryLock() {
+		writeProblem(w, 409, "Library operation in progress", "")
+		return
+	}
+	defer s.libraryMu.Unlock()
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeAccess(w, r, &in) {
+		return
+	}
+	id := r.PathValue("libraryId")
+	if in.Enabled == nil || !accountCursor.MatchString(id) {
+		libraryConfigurationError(w, store.ErrLibraryInvalid)
+		return
+	}
+	err := s.store.SetLibraryEnabled(r.Context(), session, r.Header.Get("X-Lartheca-Profile-Unlock"), id, *in.Enabled, time.Now())
+	if err != nil {
+		libraryConfigurationError(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func libraryConfigurationError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrAppearanceDenied):
+		writeProblem(w, 403, "Administrator authorization required", "")
+	case errors.Is(err, store.ErrLibraryInvalid):
+		writeProblem(w, 400, "Invalid library configuration", "")
+	case errors.Is(err, store.ErrLibraryConflict):
+		writeProblem(w, 409, "Library paths overlap", "")
+	case errors.Is(err, store.ErrLibraryNotFound):
+		writeProblem(w, 404, "Library not found or unsupported", "")
+	default:
+		writeProblem(w, 500, "Library operation failed", "")
+	}
+}

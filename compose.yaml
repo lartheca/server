@@ -17,6 +17,10 @@ services:
     environment:
       # Set to "false" to let clients decode everything locally.
       LARTHECA_TRANSCODING: "true"
+      # Auto-detection is the default. Optional administrator override:
+      # LARTHECA_HARDWARE_ACCEL: "software"
+      # Per-job HLS cache budget. Use disk-backed storage for long movies.
+      LARTHECA_TRANSCODE_CACHE_GIB: "8"
       # Relays: n0's public relays and discovery by default. "off" allows
       # direct connections only (needs `network_mode: host`, see above); or
       # list your own relays:
@@ -30,8 +34,12 @@ services:
       # Must be local storage: SQLite locking is unreliable over SMB/NFS (ADR-0006).
       - ./data/config:/config
       - /path/to/media:/media:ro
-    tmpfs:
-      - /transcode
+      - transcode-cache:/transcode
+    # The cache is temporary application data, separate from media and config.
+    # Do not place other files in this volume.
     # Hardware acceleration (Intel/AMD, VAAPI/QSV): uncomment.
     # devices:
     #   - /dev/dri:/dev/dri
+
+volumes:
+  transcode-cache:

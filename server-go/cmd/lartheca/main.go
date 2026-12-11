@@ -15,11 +15,23 @@ import (
 
 	"github.com/lartheca/server/server-go/internal/config"
 	"github.com/lartheca/server/server-go/internal/engine"
+	"github.com/lartheca/server/server-go/internal/vault"
 	"github.com/lartheca/server/server-go/internal/httpapi"
 )
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("proc", "api")
+	if len(os.Args)>1 {
+		if os.Args[1]!="library" {
+			log.Error("unknown command")
+			os.Exit(1)
+		}
+		if err:=libraryCommand(log,os.Args[2:]);err!=nil {
+			log.Error("library command failed","err",err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(log); err != nil {
 		log.Error("fatal", "err", err)
 		os.Exit(1)
@@ -49,6 +61,16 @@ func run(log *slog.Logger) error {
 	if err := api.EnableAccess(db); err != nil {
 		return err
 	}
+	v, err := vault.Open(cfg.ConfigDir)
+	if err != nil {
+		return fmt.Errorf("open provider vault: %w", err)
+	}
+	api.EnableVault(v)
+	api.EnableMediaRoot(cfg.MediaDir)
+	api.EnableUploads(cfg.UploadsEnabled)
+	if err := api.InitUploadJournal(cfg.ConfigDir); err != nil {
+		return fmt.Errorf("initialize upload journal: %w", err)
+	}
 	// Clients reach the API through the engine's iroh gateway, on the Unix
 	// socket. The TCP port serves the local health check only.
 	apiLn, err := listenUnix(cfg.APISocket)
@@ -60,11 +82,18 @@ func run(log *slog.Logger) error {
 		_ = apiLn.Close() // also removes the socket file
 		return fmt.Errorf("listen on %s: %w", cfg.HTTPAddr, err)
 	}
+	operatorLn, err := listenUnix(cfg.APISocket + ".operator")
+	if err != nil {
+		_ = apiLn.Close()
+		_ = healthLn.Close()
+		return err
+	}
 	servers := []*http.Server{
 		{Handler: api.PublicHandler(), ReadHeaderTimeout: 10 * time.Second},
 		{Handler: api.DeviceHandler(), ReadHeaderTimeout: 10 * time.Second},
+		{Handler: api.OperatorHandler(), ReadHeaderTimeout: 10 * time.Second},
 	}
-	listeners := []net.Listener{healthLn, apiLn}
+	listeners := []net.Listener{healthLn, apiLn, operatorLn}
 
 	errCh := make(chan error, len(servers))
 	log.Info("api listening", "addr", cfg.HTTPAddr, "socket", cfg.APISocket, "version", httpapi.Version)

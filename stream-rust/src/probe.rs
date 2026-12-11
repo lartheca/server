@@ -38,12 +38,52 @@ impl std::error::Error for ProbeError {}
 
 /// Runs FFprobe on an already validated path (see `media_path::resolve`).
 pub async fn probe(ffprobe: &Path, file: &Path) -> Result<ProbeResponse, ProbeError> {
+    probe_with_hdr(ffprobe, file).await.map(|(response, _)| response)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HdrDetails {
+    pub pq: bool,
+    pub hlg: bool,
+    pub mastering: bool,
+    pub dolby_vision: bool,
+    pub hdr10_plus: bool,
+    pub dv_profile: Option<u32>,
+    pub dv_compatibility: Option<u32>,
+    pub dv_base_present: bool,
+}
+
+impl HdrDetails {
+    pub fn is_hdr(self) -> bool {
+        self.pq || self.hlg || self.dolby_vision || self.hdr10_plus
+    }
+
+    pub fn static_base_compatible(self) -> bool {
+        if !self.dolby_vision {
+            return self.pq || self.hlg;
+        }
+        // Never reinterpret profile 5's proprietary base as HDR10.
+        self.dv_base_present && match (self.dv_profile, self.dv_compatibility) {
+            (Some(7), Some(6)) | (Some(8), Some(1)) => self.pq,
+            (Some(8), Some(4)) => self.hlg,
+            _ => false,
+        }
+    }
+
+    pub fn dynamic_candidate(self) -> bool {
+        self.static_base_compatible() && (self.hdr10_plus || self.dv_profile == Some(8))
+            && (!self.dolby_vision || self.dv_profile == Some(8))
+    }
+}
+
+pub async fn probe_with_hdr(ffprobe: &Path, file: &Path) -> Result<(ProbeResponse, HdrDetails), ProbeError> {
     let mut cmd = tokio::process::Command::new(ffprobe);
     cmd.args([
         "-v",
         "error",
         "-print_format",
         "json",
+        "-protocol_whitelist", "file",
         "-show_format",
         "-show_streams",
         "-i",
@@ -68,7 +108,33 @@ pub async fn probe(ffprobe: &Path, file: &Path) -> Result<ProbeResponse, ProbeEr
             msg
         }));
     }
-    parse(&out.stdout)
+    let (mut response, mut hdr) = parse_with_hdr(&out.stdout)?;
+    // Dynamic metadata can be present in frames rather than container
+    // stream side data. Inspect a bounded initial sample, not the whole film.
+    if let Some(video) = response.streams.iter_mut().find(|s| s.kind == StreamKind::Video as i32) {
+        if hdr.is_hdr() || matches!(video.codec.as_str(), "hevc" | "av1") {
+            if let Some(frames) = sample_hdr_frames(ffprobe, file).await {
+                hdr.merge_sample(&frames);
+                video.hdr = hdr.is_hdr();
+            }
+        }
+    }
+    Ok((response, hdr))
+}
+
+async fn sample_hdr_frames(ffprobe: &Path, file: &Path) -> Option<FrameOutput> {
+    let mut cmd = tokio::process::Command::new(ffprobe);
+    cmd.kill_on_drop(true).stdin(Stdio::null()).stderr(Stdio::null())
+        .args(["-v", "error", "-protocol_whitelist", "file", "-threads", "2",
+            "-select_streams", "V:0", "-read_intervals", "%+#32",
+            "-show_frames", "-show_entries", "frame=side_data_list:frame_side_data=side_data_type",
+            "-of", "json", "-i"])
+        .arg(file);
+    let output = tokio::time::timeout(Duration::from_secs(3), cmd.output()).await.ok()?.ok()?;
+    if !output.status.success() || output.stdout.len() > 1024 * 1024 {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
 }
 
 // --- FFprobe JSON ------------------------------------------------------------
@@ -96,10 +162,71 @@ struct RawStream {
     height: Option<i32>,
     channels: Option<i32>,
     color_transfer: Option<String>,
+    codec_tag_string: Option<String>,
+    #[serde(default)]
+    side_data_list: Vec<SideData>,
     #[serde(default)]
     disposition: Disposition,
     #[serde(default)]
     tags: Tags,
+}
+
+#[derive(Deserialize)]
+struct SideData {
+    side_data_type: Option<String>,
+    dv_profile: Option<u32>,
+    dv_bl_signal_compatibility_id: Option<u32>,
+    bl_present_flag: Option<u32>,
+}
+
+impl SideData {
+    fn has(&self, needle: &str) -> bool {
+        self.side_data_type.as_deref().is_some_and(|kind| kind.to_ascii_lowercase().contains(needle))
+    }
+
+    fn is_dovi(&self) -> bool {
+        self.dv_profile.is_some() || self.has("dovi") || self.has("dolby vision")
+    }
+}
+
+#[derive(Deserialize)]
+struct FrameOutput {
+    #[serde(default)]
+    frames: Vec<RawFrame>,
+}
+
+#[derive(Deserialize)]
+struct RawFrame {
+    #[serde(default)]
+    side_data_list: Vec<SideData>,
+}
+
+impl HdrDetails {
+    fn merge_sample(&mut self, frames: &FrameOutput) {
+        for side in frames.frames.iter().flat_map(|frame| &frame.side_data_list) {
+            self.mastering |= side.has("mastering display");
+            self.dolby_vision |= side.is_dovi();
+            self.hdr10_plus |= side.has("2094-40") || side.has("hdr10+");
+        }
+    }
+}
+
+impl RawStream {
+    fn hdr_details(&self) -> HdrDetails {
+        let has = |needle: &str| self.side_data_list.iter().any(|d| d.has(needle));
+        let config = self.side_data_list.iter().find(|d| d.dv_profile.is_some());
+        HdrDetails {
+            pq: self.color_transfer.as_deref() == Some("smpte2084"),
+            hlg: self.color_transfer.as_deref() == Some("arib-std-b67"),
+            mastering: has("mastering display"),
+            dolby_vision: self.side_data_list.iter().any(SideData::is_dovi)
+                || matches!(self.codec_tag_string.as_deref(), Some("dvhe" | "dvh1" | "dvav" | "dva1" | "dav1")),
+            hdr10_plus: has("2094-40") || has("hdr10+"),
+            dv_profile: config.and_then(|d| d.dv_profile),
+            dv_compatibility: config.and_then(|d| d.dv_bl_signal_compatibility_id),
+            dv_base_present: config.is_some_and(|d| d.bl_present_flag == Some(1)),
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -118,8 +245,15 @@ struct Tags {
     title: Option<String>,
 }
 
+#[cfg(test)]
 pub fn parse(json: &[u8]) -> Result<ProbeResponse, ProbeError> {
+    parse_with_hdr(json).map(|(response, _)| response)
+}
+
+fn parse_with_hdr(json: &[u8]) -> Result<(ProbeResponse, HdrDetails), ProbeError> {
     let out: Output = serde_json::from_slice(json).map_err(ProbeError::Parse)?;
+    let hdr_details = out.streams.iter().find(|s| s.codec_type.as_deref() == Some("video")
+        && s.disposition.attached_pic != 1).map(RawStream::hdr_details).unwrap_or_default();
     let format = out.format.unwrap_or(RawFormat {
         format_name: None,
         duration: None,
@@ -138,10 +272,7 @@ pub fn parse(json: &[u8]) -> Result<ProbeResponse, ProbeError> {
                 Some("subtitle") => StreamKind::Subtitle,
                 _ => return None,
             };
-            let hdr = matches!(
-                s.color_transfer.as_deref(),
-                Some("smpte2084") | Some("arib-std-b67")
-            );
+            let hdr = kind == StreamKind::Video && s.hdr_details().is_hdr();
             Some(Stream {
                 index: s.index,
                 kind: kind as i32,
@@ -158,7 +289,7 @@ pub fn parse(json: &[u8]) -> Result<ProbeResponse, ProbeError> {
         })
         .collect();
 
-    Ok(ProbeResponse {
+    Ok((ProbeResponse {
         // FFprobe lists aliases ("matroska,webm"); the first is the canonical one.
         container: format
             .format_name
@@ -173,7 +304,7 @@ pub fn parse(json: &[u8]) -> Result<ProbeResponse, ProbeError> {
             .unwrap_or(0),
         size_bytes: format.size.and_then(|s| s.parse().ok()).unwrap_or(0),
         streams,
-    })
+    }, hdr_details))
 }
 
 #[cfg(test)]
@@ -225,6 +356,53 @@ mod tests {
         let s = &r.streams[3];
         assert_eq!(s.kind, StreamKind::Subtitle as i32);
         assert!(s.is_forced);
+    }
+
+    #[test]
+    fn hdr_details_are_taken_from_playable_video_not_cover_art() {
+        let (_, hdr) = parse_with_hdr(br#"{"streams":[
+            {"index":0,"codec_type":"video","disposition":{"attached_pic":1},"color_transfer":"arib-std-b67"},
+            {"index":1,"codec_type":"video","color_transfer":"smpte2084","side_data_list":[
+                {"side_data_type":"Mastering display metadata"},
+                {"side_data_type":"DOVI configuration record"},
+                {"side_data_type":"HDR Dynamic Metadata SMPTE2094-40"}]}]}"#).unwrap();
+        assert!(hdr.pq && hdr.mastering && hdr.dolby_vision && hdr.hdr10_plus);
+        assert!(!hdr.hlg);
+    }
+
+    #[test]
+    fn dolby_vision_base_compatibility_is_not_guessed_from_pq() {
+        let profile5 = HdrDetails {
+            pq: true, dolby_vision: true, dv_profile: Some(5),
+            dv_compatibility: Some(0), dv_base_present: true, ..Default::default()
+        };
+        assert!(!profile5.static_base_compatible());
+        let profile7 = HdrDetails { dv_profile: Some(7), dv_compatibility: Some(6), ..profile5 };
+        assert!(profile7.static_base_compatible());
+        assert!(!profile7.dynamic_candidate());
+        let profile8 = HdrDetails { dv_profile: Some(8), dv_compatibility: Some(1), ..profile5 };
+        assert!(profile8.dynamic_candidate());
+        let hlg = HdrDetails { pq: false, hlg: true, dv_compatibility: Some(4), ..profile8 };
+        assert!(hlg.static_base_compatible());
+        assert!(!HdrDetails { dv_compatibility: None, ..profile8 }.static_base_compatible());
+        assert!(!HdrDetails { dv_base_present: false, ..profile8 }.static_base_compatible());
+        let (_, actual) = parse_with_hdr(br#"{"streams":[{"index":0,"codec_type":"video",
+            "codec_tag_string":"dvhe","color_transfer":"smpte2084","side_data_list":[
+                {"side_data_type":"DOVI configuration record","dv_profile":5,
+                 "dv_bl_signal_compatibility_id":0,"bl_present_flag":1}]}]}"#).unwrap();
+        assert_eq!(actual.dv_profile, Some(5));
+        assert!(!actual.static_base_compatible());
+    }
+
+    #[test]
+    fn frame_sample_recognizes_dynamic_hdr_without_stream_side_data() {
+        let frames: FrameOutput = serde_json::from_str(r#"{"frames":[
+            {"side_data_list":[{"side_data_type":"HDR Dynamic Metadata SMPTE2094-40"}]},
+            {"side_data_list":[{"side_data_type":"Mastering display metadata"}]}
+        ]}"#).unwrap();
+        let mut hdr = HdrDetails { pq: true, ..Default::default() };
+        hdr.merge_sample(&frames);
+        assert!(hdr.hdr10_plus && hdr.mastering && hdr.dynamic_candidate());
     }
 
     #[test]

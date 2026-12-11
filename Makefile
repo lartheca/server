@@ -1,4 +1,4 @@
-.PHONY: all check test go-test rust-test fmt run-engine run-api image proto
+.PHONY: all check test go-test rust-test fmt run-engine run-api run-native import-docker-native image proto video-hardware-test video-dynamic-hdr-test video-apple-test video-apple-selftest test-native-import
 
 all: check
 
@@ -31,6 +31,14 @@ run-api:
 	  LARTHECA_CONFIG_DIR=$(CURDIR)/data/config LARTHECA_MIGRATIONS_DIR=$(CURDIR)/migrations \
 	  go run ./cmd/lartheca
 
+## run-native: build and supervise the existing two processes on macOS
+run-native:
+	bash scripts/run-native.sh
+
+## import-docker-native: offline copy of the default Docker SQLite installation
+import-docker-native:
+	bash scripts/import-docker-native.sh
+
 image:
 	docker build -t lartheca/server:dev .
 
@@ -50,3 +58,22 @@ proto:
 	  --go_out=server-go --go_opt=module=github.com/lartheca/server/server-go \
 	  --go-grpc_out=server-go --go-grpc_opt=module=github.com/lartheca/server/server-go \
 	  contracts/protobuf/lartheca/engine/v1/engine.proto
+
+## Real GPU acceptance tests. Require explicit sample and backend; no fallback.
+video-hardware-test:
+	cd stream-rust && cargo test hardware_video_matrix -- --ignored --nocapture
+
+video-dynamic-hdr-test:
+	cd stream-rust && cargo test dynamic_hdr_video_smoke -- --ignored --nocapture
+
+## Native Apple SDR decoding/encoding test (no software fallback).
+video-apple-test:
+	cd stream-rust && cargo test apple_video_matrix -- --ignored --nocapture
+
+## Offline importer regression test, with a stub Docker inspection command.
+test-native-import:
+	bash scripts/test-native-import.sh
+
+## Generate disposable SDR samples and run the Apple matrix for both inputs.
+video-apple-selftest:
+	bash scripts/test-apple-video.sh

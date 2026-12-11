@@ -17,21 +17,23 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     DirectPlay,
+    Hls,
 }
 
-#[derive(Debug)]
 struct Session {
     token: String,
     path: PathBuf,
     mode: Mode,
     last_access: Instant,
+    hls: Option<Arc<crate::transcode::HlsJob>>,
 }
 
 /// What the HTTP layer needs to serve a request.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Grant {
     pub path: PathBuf,
     pub mode: Mode,
+    pub hls: Option<Arc<crate::transcode::HlsJob>>,
 }
 
 #[derive(Clone, Default)]
@@ -54,8 +56,17 @@ impl Sessions {
                 path,
                 mode,
                 last_access: Instant::now(),
+                hls: None,
             },
         );
+        id
+    }
+
+    pub async fn open_hls(&self, token: String, path: PathBuf, job: Arc<crate::transcode::HlsJob>) -> String {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.inner.write().await.insert(id.clone(), Session {
+            token, path, mode: Mode::Hls, last_access: Instant::now(), hls: Some(job),
+        });
         id
     }
 
@@ -72,6 +83,7 @@ impl Sessions {
         Some(Grant {
             path: s.path.clone(),
             mode: s.mode,
+            hls: s.hls.clone(),
         })
     }
 
