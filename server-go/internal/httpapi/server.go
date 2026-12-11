@@ -112,6 +112,8 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("POST /api/v1/tickets/redeem", s.redeemDeviceTicket)
 		mux.HandleFunc("POST /api/v1/invitations", s.createInvitation)
 		mux.HandleFunc("POST /api/v1/invitations/redeem", s.redeemInvitation)
+		mux.HandleFunc("GET /api/v1/profile/language", s.profileLanguage)
+		mux.HandleFunc("PUT /api/v1/profile/language", s.profileLanguage)
 		mux.HandleFunc("GET /api/v1/profiles", s.listProfiles)
 		mux.HandleFunc("POST /api/v1/profiles", s.createSecondaryProfile)
 		mux.HandleFunc("PATCH /api/v1/profiles/{profileId}", s.updateProfileAvatar)
