@@ -137,6 +137,7 @@ type arrIdentity struct {
 	TVDB int64 `json:"tvdbId"`
 	Title string `json:"title"`
 	HasFile bool `json:"hasFile"`
+	Statistics struct { EpisodeFileCount int `json:"episodeFileCount"` } `json:"statistics"`
 }
 
 func (s *Server) acquisitionIdentity(ctx context.Context,session store.DeviceSession,unlock,kind string,id int64) (int64,error) {
@@ -183,9 +184,12 @@ func (s *Server) requestAcquisition(w http.ResponseWriter,r *http.Request) {
 	if !s.acquisitionAllowed(r.Context(),session,unlock,kind) {
 		writeProblem(w,403,"Acquisition disabled or administrator authorization required","");return
 	}
-	var in struct { Authorized bool `json:"authorized"` }
-	if !decodeAccess(w,r,&in) { return }
-	if !in.Authorized { writeProblem(w,400,"Confirm authorized acquisition","");return }
+	w.Header().Set("Cache-Control","no-store")
+	if r.Method==http.MethodPost {
+		var in struct { Authorized bool `json:"authorized"` }
+		if !decodeAccess(w,r,&in) { return }
+		if !in.Authorized { writeProblem(w,400,"Confirm authorized acquisition","");return }
+	}
 	select {
 	case arrSlots<-struct{}{}:defer func(){<-arrSlots}()
 	default:writeProblem(w,429,"Acquisition busy","");return
@@ -215,8 +219,13 @@ func (s *Server) requestAcquisition(w http.ResponseWriter,r *http.Request) {
 	}
 	for _,v:=range existing {
 		if matches(v) && v.ID>0 {
-			writeJSON(w,200,map[string]string{"status":"already_managed","service":cfg.service});return
+			status:="already_managed"
+			if r.Method==http.MethodGet && (v.HasFile || v.Statistics.EpisodeFileCount>0) { status="file_present" }
+			writeJSON(w,200,map[string]string{"status":status,"service":cfg.service});return
 		}
+	}
+	if r.Method==http.MethodGet {
+		writeJSON(w,200,map[string]string{"status":"not_managed","service":cfg.service});return
 	}
 	var candidates []map[string]any
 	if err:=cfg.api(ctx,http.MethodGet,"/"+resource+"/lookup",url.Values{"term":{term+strconv.FormatInt(external,10)}},nil,&candidates);err!=nil {
