@@ -1,0 +1,87 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestAcquisitionTrackingScopedQueue(t *testing.T) {
+	var rows []acquisitionQueueRow
+	if err := json.Unmarshal([]byte(`[
+		{"id":1,"movieId":42,"status":"downloading","size":1000,"sizeleft":250,"timeleft":"00:00:10"},
+		{"id":2,"movieId":99,"status":"failed","size":1000,"sizeleft":1000}
+	]`), &rows); err != nil {
+		t.Fatal(err)
+	}
+	out := summarizeAcquisitionQueue(rows, "radarr", 42, time.Now())
+	if out["stage"] != "downloading" || out["progress"] != 0.75 || out["active_transfers"] != 1 ||
+		out["estimated_speed_bytes"] != float64(25) || out["eta_seconds"] != float64(10) {
+		t.Fatalf("unexpected tracking: %+v", out)
+	}
+	if len(summarizeAcquisitionQueue(rows, "radarr", 100, time.Now())) != 0 {
+		t.Fatal("unrelated transfers leaked")
+	}
+}
+
+func TestAcquisitionTrackingDeduplicatesSeriesAndReportsImportBlock(t *testing.T) {
+	var rows []acquisitionQueueRow
+	if err := json.Unmarshal([]byte(`[
+		{"id":1,"seriesId":42,"downloadId":"HASH","status":"completed","trackedDownloadState":"importBlocked","trackedDownloadStatus":"error","size":1000,"sizeleft":0},
+		{"id":2,"seriesId":42,"downloadId":"hash","status":"completed","size":1000,"sizeleft":0}
+	]`), &rows); err != nil {
+		t.Fatal(err)
+	}
+	out := summarizeAcquisitionQueue(rows, "sonarr", 42, time.Now())
+	if out["stage"] != "import_blocked" || out["progress"] != float64(1) ||
+		out["size_bytes"] != float64(1000) || out["active_transfers"] != 1 {
+		t.Fatalf("unexpected series tracking: %+v", out)
+	}
+	if _, ok := out["eta_seconds"]; ok {
+		t.Fatal("import delay must not be presented as a download ETA")
+	}
+}
+
+func TestAcquisitionTrackingSearchAndWaiting(t *testing.T) {
+	searching := true
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("tracking attempted a mutation")
+		}
+		switch r.URL.Path {
+		case "/api/v3/queue/details":
+			if r.URL.Query().Get("movieId") != "42" {
+				t.Error("missing scoped movie query")
+			}
+			_, _ = w.Write([]byte("[]"))
+		case "/api/v3/command":
+			if searching {
+				_, _ = w.Write([]byte(`[{"name":"MoviesSearch","status":"started","body":{"movieIds":[42]}}]`))
+			} else {
+				_, _ = w.Write([]byte(`[{"name":"MoviesSearch","status":"started","body":{"movieIds":[99]}}]`))
+			}
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer upstream.Close()
+	cfg, err := (integrationInput{URL: upstream.URL, Credential: "test-key"}).config("radarr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := arrIdentity{ID: 42}
+	if out := cfg.acquisitionTracking(context.Background(), item); out["stage"] != "searching" {
+		t.Fatalf("search status: %+v", out)
+	}
+	searching = false
+	if out := cfg.acquisitionTracking(context.Background(), item); out["stage"] != "waiting" {
+		t.Fatalf("unrelated search: %+v", out)
+	}
+	item.HasFile = true
+	if out := cfg.acquisitionTracking(context.Background(), item); out["stage"] != "file_present" || out["status"] != "file_present" {
+		t.Fatalf("import status: %+v", out)
+	}
+}
