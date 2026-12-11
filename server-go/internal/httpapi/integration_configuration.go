@@ -24,6 +24,7 @@ type integrationInput struct {
 	Quality        int    `json:"quality_profile_id,omitempty"`
 	AllowHTTP      bool   `json:"allow_private_http"`
 	EnableRequests bool   `json:"enable_requests"`
+	MaxResolution  int    `json:"max_resolution,omitempty"`
 }
 
 func knownIntegration(service string) bool {
@@ -109,11 +110,11 @@ func (in integrationInput) config(service string) (arrConfig, error) {
 	if service != "qbittorrent" && (len(in.Credential) > 256 || strings.TrimSpace(in.Credential) != in.Credential) {
 		return arrConfig{}, errArrConfig
 	}
-	if in.EnableRequests && ((service != "radarr" && service != "sonarr") || strings.TrimSpace(in.Root) == "" || in.Quality <= 0) {
+	if in.EnableRequests && service != "radarr" && service != "sonarr" {
 		return arrConfig{}, errArrConfig
 	}
 	return arrConfig{service: service, base: base, key: in.Credential, root: in.Root, quality: in.Quality,
-		username: in.Username, client: integrationHTTP(base.Scheme == "http"), enableRequests: in.EnableRequests}, nil
+		username: in.Username, client: integrationHTTP(base.Scheme == "http"), enableRequests: in.EnableRequests, automatic: true, maxResolution: in.MaxResolution}, nil
 }
 
 func integrationSecret(service string) string { return "integration:" + service }
@@ -203,13 +204,26 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 	if !decodeAccess(w, r, &in) {
 		return
 	}
-	if in.Credential == "" && configured {
+	if configured {
 		saved, err := s.storedIntegration(r.Context(), session, unlock, service)
-		if err != nil || saved.URL != in.URL || saved.Username != in.Username {
-			writeProblem(w, 400, "Re-enter the credential when changing the connection", "")
+		if err != nil {
+			writeProblem(w, 503, "Integration vault unavailable", "")
 			return
 		}
-		in.Credential = saved.Credential
+		sameOrigin := saved.URL == in.URL && saved.Username == in.Username
+		if in.Credential == "" {
+			if !sameOrigin {
+				writeProblem(w, 400, "Re-enter the credential when changing the connection", "")
+				return
+			}
+			in.Credential = saved.Credential
+		}
+		// Connection editing never changes download policy; changing the
+		// destination requires explicit reauthorization in Downloads.
+		in.EnableRequests = sameOrigin && saved.EnableRequests
+		in.Root, in.Quality, in.MaxResolution = saved.Root, saved.Quality, saved.MaxResolution
+	} else {
+		in.EnableRequests, in.Root, in.Quality, in.MaxResolution = false, "", 0, 0
 	}
 	cfg, err := in.config(service)
 	if err != nil {
@@ -229,17 +243,6 @@ func (s *Server) integrationConfiguration(w http.ResponseWriter, r *http.Request
 	if _, err := cfg.connectionStatus(ctx); err != nil {
 		writeProblem(w, 503, "Integration connection failed", "")
 		return
-	}
-	if in.EnableRequests {
-		options, err := cfg.acquisitionOptions(ctx)
-		if err != nil {
-			writeProblem(w, 503, "Acquisition choices unavailable", "")
-			return
-		}
-		if !options.contains(in.Root, in.Quality) {
-			writeProblem(w, 400, "Select an existing root folder and quality profile", "")
-			return
-		}
 	}
 	if r.Method == http.MethodPost {
 		w.WriteHeader(204)
