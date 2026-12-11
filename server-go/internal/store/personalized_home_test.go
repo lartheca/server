@@ -155,3 +155,12 @@ func TestPersonalizedHomeVisibilityAndProgress(t *testing.T) {
 		}
 	})
 }
+
+func TestPrivateLibraryCannotBeActivatedAtCreation(t *testing.T) {
+	s := &Store{}
+	// Reject unsafe input before accessing the database, even if the caller
+	// omits the explicit restriction flag.
+	if _, err := s.CreateManagedLibraryWithRestriction(context.Background(), DeviceSession{}, "", "Private", "private", []string{"/media/private"}, true, false, time.Now()); err != ErrLibraryInvalid {
+		t.Fatalf("private library activation accepted: %v", err)
+	}
+}
