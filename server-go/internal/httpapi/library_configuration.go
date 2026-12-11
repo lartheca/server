@@ -102,7 +102,7 @@ func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 64 ||
 		strings.IndexFunc(in.Name, unicode.IsControl) >= 0 ||
-		in.Enabled == nil || store.LibraryUniverse(in.MediaType) == "" {
+		in.Enabled == nil || (in.MediaType != "private" && store.LibraryUniverse(in.MediaType) == "") {
 		libraryConfigurationError(w, store.ErrLibraryInvalid)
 		return
 	}
