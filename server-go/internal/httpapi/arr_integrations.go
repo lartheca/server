@@ -394,7 +394,7 @@ func (s *Server) requestAcquisition(w http.ResponseWriter, r *http.Request) {
 				paths = append(paths, library.Paths...)
 			}
 		}
-		cfg, err = cfg.resolveAcquisitionDefaults(ctx, paths)
+		cfg, err = cfg.resolveAcquisitionDefaults(ctx, paths, s.mediaRoot)
 		if err != nil {
 			writeProblem(w, 409, "No unambiguous root folder or compatible quality profile in the acquisition service", "")
 			return
