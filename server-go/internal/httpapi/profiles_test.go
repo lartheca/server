@@ -84,6 +84,20 @@ func TestBootstrapProfileAdminHTTP(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &unlock); err != nil || unlock.Token == "" {
 		t.Fatal("missing unlock")
 	}
+	call(http.MethodGet, "/profile/language", node, "", session.Token, "", 403)
+	rec = call(http.MethodGet, "/profile/language", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"language":""`) {
+		t.Fatal("profile should inherit the default language")
+	}
+	call(http.MethodPut, "/profile/language", node, `{"language":"fr"}`, session.Token, unlock.Token, 204)
+	rec = call(http.MethodGet, "/profile/language", node, "", session.Token, unlock.Token, 200)
+	if !strings.Contains(rec.Body.String(), `"language":"fr"`) {
+		t.Fatal("profile language was not saved")
+	}
+	call(http.MethodPut, "/profile/language", node, `{"language":"xx"}`, session.Token, unlock.Token, 400)
+	call(http.MethodPut, "/profile/language", other, `{"language":"en"}`, session.Token, unlock.Token, 401)
+	call(http.MethodGet, "/discovery?kind=series", node, "", session.Token, unlock.Token, 403)
+	call(http.MethodGet, "/discovery/series/123", node, "", session.Token, unlock.Token, 403)
 	// Integration settings must stay behind the unlocked administrator guard.
 	t.Setenv("LARTHECA_PROWLARR_URL", "")
 	t.Setenv("LARTHECA_PROWLARR_API_KEY", "")
