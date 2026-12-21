@@ -7,8 +7,8 @@ import (
 
 func TestValidateAppearance(t *testing.T) {
 	tests := []struct {
-		name string
-		body string
+		name  string
+		body  string
 		valid bool
 	}{
 		{"default", `{"schema_version":1,"revision":0,"name":"Lartheca"}`, true},

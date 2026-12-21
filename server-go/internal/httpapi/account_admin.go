@@ -1,8 +1,8 @@
 package httpapi
 
 import (
-	"errors"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"time"
@@ -35,13 +35,17 @@ func (s *Server) listAccounts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.mainSession(w, r)
-	if !ok { return }
-	var in struct {
-		Disabled *bool `json:"disabled"`
-		Approve *bool `json:"can_approve_devices"`
-		Expires json.RawMessage `json:"expires_at"`
+	if !ok {
+		return
 	}
-	if !decodeAccess(w, r, &in) { return }
+	var in struct {
+		Disabled *bool           `json:"disabled"`
+		Approve  *bool           `json:"can_approve_devices"`
+		Expires  json.RawMessage `json:"expires_at"`
+	}
+	if !decodeAccess(w, r, &in) {
+		return
+	}
 	var expiry *time.Time
 	if in.Disabled == nil || in.Approve == nil || len(in.Expires) == 0 ||
 		json.Unmarshal(in.Expires, &expiry) != nil || !accountCursor.MatchString(r.PathValue("accountId")) {

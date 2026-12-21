@@ -74,9 +74,9 @@ func (s *Server) catalogItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func attachCatalogArtwork(item *store.CatalogItem, session, unlock string) {
-    if item.TMDB != nil {
-        item.TMDB.PosterID = registerArtwork(item.TMDB.PosterPath, "w342", session, unlock)
-    }
+	if item.TMDB != nil {
+		item.TMDB.PosterID = registerArtwork(item.TMDB.PosterPath, "w342", session, unlock)
+	}
 }
 
 func catalogError(w http.ResponseWriter, err error) {
@@ -94,7 +94,9 @@ func catalogError(w http.ResponseWriter, err error) {
 
 func (s *Server) catalogTMDBMovie(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.currentSession(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	unlock := r.Header.Values("X-Lartheca-Profile-Unlock")
 	if len(unlock) != 1 {
 		writeProblem(w, 403, "Profile unlock required", "")
@@ -106,7 +108,10 @@ func (s *Server) catalogTMDBMovie(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, err := s.store.FindPlayableTMDBMovie(r.Context(), session, unlock[0], id, time.Now())
-	if err != nil { catalogError(w, err); return }
+	if err != nil {
+		catalogError(w, err)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	attachCatalogArtwork(&item, session.ID, unlock[0])
 	writeJSON(w, 200, item)

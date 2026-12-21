@@ -14,22 +14,22 @@ import (
 )
 
 type automaticTMDBResult struct {
-	ID int64
-	Adult *bool
-	Title string
-	Name string
+	ID            int64
+	Adult         *bool
+	Title         string
+	Name          string
 	OriginalTitle string `json:"original_title"`
-	OriginalName string `json:"original_name"`
-	ReleaseDate string `json:"release_date"`
-	FirstAirDate string `json:"first_air_date"`
-	Overview string
-	PosterPath string `json:"poster_path"`
+	OriginalName  string `json:"original_name"`
+	ReleaseDate   string `json:"release_date"`
+	FirstAirDate  string `json:"first_air_date"`
+	Overview      string
+	PosterPath    string `json:"poster_path"`
 }
 
 type automaticTMDBPage struct {
-	Page int
+	Page       int
 	TotalPages int `json:"total_pages"`
-	Results []automaticTMDBResult
+	Results    []automaticTMDBResult
 }
 
 func matchingTitle(s string) string {
@@ -45,21 +45,33 @@ func chooseAutomaticTMDB(item store.CatalogItem, page automaticTMDBPage, languag
 		return nil
 	}
 	local := matchingTitle(item.Title)
-	if local == "" || (item.Kind != "movie" && item.Kind != "series") { return nil }
+	if local == "" || (item.Kind != "movie" && item.Kind != "series") {
+		return nil
+	}
 	var found *store.TMDBSnapshot
 	for _, result := range page.Results {
 		title, original, date := result.Title, result.OriginalTitle, result.ReleaseDate
-		if item.Kind == "series" { title, original, date = result.Name, result.OriginalName, result.FirstAirDate }
-		if matchingTitle(title) != local && matchingTitle(original) != local { continue }
+		if item.Kind == "series" {
+			title, original, date = result.Name, result.OriginalName, result.FirstAirDate
+		}
+		if matchingTitle(title) != local && matchingTitle(original) != local {
+			continue
+		}
 		release, err := time.Parse("2006-01-02", date)
-		if err != nil || release.Year() != *item.Year { continue }
+		if err != nil || release.Year() != *item.Year {
+			continue
+		}
 		if found != nil || result.Adult == nil || *result.Adult ||
 			result.ID <= 0 || result.ID > 2147483647 ||
 			strings.TrimSpace(title) == "" || utf8.RuneCountInString(title) > 512 ||
 			utf8.RuneCountInString(original) > 512 ||
-			utf8.RuneCountInString(result.Overview) > 12000 { return nil }
+			utf8.RuneCountInString(result.Overview) > 12000 {
+			return nil
+		}
 		poster := result.PosterPath
-		if !artworkPath.MatchString(poster) { poster = "" }
+		if !artworkPath.MatchString(poster) {
+			poster = ""
+		}
 		found = &store.TMDBSnapshot{ID: result.ID, Title: strings.TrimSpace(title),
 			OriginalTitle: original, Date: date, Overview: result.Overview,
 			PosterPath: poster, Language: language}
@@ -68,10 +80,10 @@ func chooseAutomaticTMDB(item store.CatalogItem, page automaticTMDBPage, languag
 }
 
 type automaticTMDBReport struct {
-	Matched int
+	Matched   int
 	Unmatched int
-	Deferred int
-	Errors int
+	Deferred  int
+	Errors    int
 }
 
 // Best-effort within the authorized scan request, never a background
@@ -80,13 +92,19 @@ func (s *Server) associateScannedTMDB(ctx context.Context, session store.DeviceS
 	var report automaticTMDBReport
 	switch language {
 	case "fr", "en", "de", "es", "it", "nl", "pt", "ja":
-	default: language = "en"
+	default:
+		language = "en"
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	items, err := s.store.ListAutomaticTMDBCandidates(ctx, session, unlock, libraryID, time.Now())
-	if err != nil { report.Errors++; return report }
-	if len(items) == 0 { return report }
+	if err != nil {
+		report.Errors++
+		return report
+	}
+	if len(items) == 0 {
+		return report
+	}
 	configured, err := s.store.ProviderCredentialStatus(ctx, session, unlock, "tmdb", time.Now())
 	if err != nil || !configured || s.vault == nil {
 		report.Deferred = len(items)
@@ -94,23 +112,32 @@ func (s *Server) associateScannedTMDB(ctx context.Context, session store.DeviceS
 	}
 	select {
 	case discoverySlots <- struct{}{}:
-		defer func(){ <-discoverySlots }()
+		defer func() { <-discoverySlots }()
 	default:
 		report.Deferred = len(items)
 		return report
 	}
 	nonce, encrypted, err := s.store.ReadProviderCredential(ctx, session, unlock, "tmdb", time.Now())
-	if err != nil { report.Deferred = len(items); return report }
+	if err != nil {
+		report.Deferred = len(items)
+		return report
+	}
 	plain, err := s.vault.Unseal("tmdb", nonce, encrypted)
-	if err != nil { report.Errors++; return report }
+	if err != nil {
+		report.Errors++
+		return report
+	}
 	defer clear(plain)
 	for i, candidate := range items {
 		if ctx.Err() != nil {
-			report.Deferred += len(items)-i
+			report.Deferred += len(items) - i
 			break
 		}
 		configured, err := s.store.ProviderCredentialStatus(ctx, session, unlock, "tmdb", time.Now())
-		if err != nil || !configured { report.Deferred += len(items)-i; break }
+		if err != nil || !configured {
+			report.Deferred += len(items) - i
+			break
+		}
 		item, err := s.store.GetCatalogItem(ctx, session, unlock, candidate.ID, time.Now())
 		if err != nil || item.LibraryID != libraryID || item.ParentID != nil || item.TMDB != nil ||
 			item.Year == nil || candidate.Year == nil || *item.Year != *candidate.Year ||
@@ -120,7 +147,11 @@ func (s *Server) associateScannedTMDB(ctx context.Context, session store.DeviceS
 			continue
 		}
 		req, err := providerCheckRequest(ctx, "tmdb", string(plain))
-		if err != nil { report.Errors++; report.Deferred += len(items)-i-1; break }
+		if err != nil {
+			report.Errors++
+			report.Deferred += len(items) - i - 1
+			break
+		}
 		values := req.URL.Query()
 		// The scanner commonly uses "Avengers - Endgame" where TMDB
 		// uses a colon. Search by normalized words, then compare exactly.
@@ -140,19 +171,29 @@ func (s *Server) associateScannedTMDB(ctx context.Context, session store.DeviceS
 		}
 		req.URL.RawQuery = values.Encode()
 		resp, err := providerHTTP.Do(req)
-		if err != nil { report.Errors++; report.Deferred += len(items)-i-1; break }
+		if err != nil {
+			report.Errors++
+			report.Deferred += len(items) - i - 1
+			break
+		}
 		const maxBody = 512 << 10
 		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 		resp.Body.Close()
-		if resp.StatusCode != 200 || readErr != nil || len(raw)>maxBody {
+		if resp.StatusCode != 200 || readErr != nil || len(raw) > maxBody {
 			report.Errors++
-			report.Deferred += len(items)-i-1
+			report.Deferred += len(items) - i - 1
 			break
 		}
 		var page automaticTMDBPage
-		if json.Unmarshal(raw, &page) != nil { report.Errors++; continue }
+		if json.Unmarshal(raw, &page) != nil {
+			report.Errors++
+			continue
+		}
 		snapshot := chooseAutomaticTMDB(item, page, language)
-		if snapshot == nil { report.Unmatched++; continue }
+		if snapshot == nil {
+			report.Unmatched++
+			continue
+		}
 		if err := s.store.SetAutomaticTMDBMetadata(ctx, session, unlock, item.ID, item.Kind, snapshot, time.Now()); err != nil {
 			report.Deferred++
 			continue

@@ -10,30 +10,30 @@ import (
 )
 
 type CatalogTMDB struct {
-    ID int64 `json:"id"`
-    Title string `json:"title"`
-    Overview string `json:"overview"`
-    OriginalTitle string `json:"original_title"`
-    Date string `json:"date"`
-    Language string `json:"language"`
-    PosterPath string `json:"-"`
-    PosterID string `json:"poster_id,omitempty"`
+	ID            int64  `json:"id"`
+	Title         string `json:"title"`
+	Overview      string `json:"overview"`
+	OriginalTitle string `json:"original_title"`
+	Date          string `json:"date"`
+	Language      string `json:"language"`
+	PosterPath    string `json:"-"`
+	PosterID      string `json:"poster_id,omitempty"`
 }
 
 type CatalogItem struct {
-	ID          string  `json:"id"`
-	LibraryID   string  `json:"library_id"`
-	ParentID    *string `json:"parent_id"`
-	Kind        string  `json:"kind"`
-	Title       string  `json:"title"`
-	Original    *string `json:"original_title"`
-	Year        *int    `json:"year"`
-	Index       *int    `json:"index_number"`
-	ParentIndex *int    `json:"parent_index"`
-	Overview    *string `json:"overview"`
-	Available   bool    `json:"available"`
-	CanPlay     bool    `json:"can_play"`
-	TMDB *CatalogTMDB `json:"tmdb,omitempty"`
+	ID          string       `json:"id"`
+	LibraryID   string       `json:"library_id"`
+	ParentID    *string      `json:"parent_id"`
+	Kind        string       `json:"kind"`
+	Title       string       `json:"title"`
+	Original    *string      `json:"original_title"`
+	Year        *int         `json:"year"`
+	Index       *int         `json:"index_number"`
+	ParentIndex *int         `json:"parent_index"`
+	Overview    *string      `json:"overview"`
+	Available   bool         `json:"available"`
+	CanPlay     bool         `json:"can_play"`
+	TMDB        *CatalogTMDB `json:"tmdb,omitempty"`
 }
 
 type CatalogPage struct {
@@ -85,12 +85,16 @@ func readCatalogItem(row catalogRow, extra ...any) (CatalogItem, error) {
 }
 
 func catalogTMDB(metadata string) *CatalogTMDB {
-    var raw struct { TMDB *TMDBSnapshot `json:"tmdb"` }
-    if json.Unmarshal([]byte(metadata), &raw) != nil || raw.TMDB == nil ||
-        raw.TMDB.ID <= 0 || raw.TMDB.Title == "" { return nil }
-    t := raw.TMDB
-    return &CatalogTMDB{ID:t.ID,Title:t.Title,Overview:t.Overview,OriginalTitle:t.OriginalTitle,
-        Date:t.Date,Language:t.Language,PosterPath:t.PosterPath}
+	var raw struct {
+		TMDB *TMDBSnapshot `json:"tmdb"`
+	}
+	if json.Unmarshal([]byte(metadata), &raw) != nil || raw.TMDB == nil ||
+		raw.TMDB.ID <= 0 || raw.TMDB.Title == "" {
+		return nil
+	}
+	t := raw.TMDB
+	return &CatalogTMDB{ID: t.ID, Title: t.Title, Overview: t.Overview, OriginalTitle: t.OriginalTitle,
+		Date: t.Date, Language: t.Language, PosterPath: t.PosterPath}
 }
 
 func (s *Store) GetCatalogItem(ctx context.Context, session DeviceSession, unlock, id string, now time.Time) (CatalogItem, error) {
@@ -158,7 +162,6 @@ func (s *Store) ListCatalogItems(ctx context.Context, session DeviceSession, unl
 	return page, nil
 }
 
- 
 // FindPlayableTMDBMovie resolves an exact provider identity, not a title.
 // No restricted, missing or unauthorized item is returned. Prefer the
 // deterministic first authorized copy if the same movie exists twice.
@@ -167,13 +170,21 @@ func (s *Store) FindPlayableTMDBMovie(ctx context.Context, session DeviceSession
 		return CatalogItem{}, ErrLibraryInvalid
 	}
 	args, err := catalogArgs(session, unlock, now)
-	if err != nil { return CatalogItem{}, err }
+	if err != nil {
+		return CatalogItem{}, err
+	}
 	match := "json_extract(i.external_ids,'$.tmdb')=?"
-	if s.dialect == Postgres { match = "(i.external_ids->>'tmdb')=?" }
-	query := catalogItemSelect+" AND i.kind='movie' AND i.parent_id IS NULL AND g.can_play=? AND "+match+
+	if s.dialect == Postgres {
+		match = "(i.external_ids->>'tmdb')=?"
+	}
+	query := catalogItemSelect + " AND i.kind='movie' AND i.parent_id IS NULL AND g.can_play=? AND " + match +
 		" AND EXISTS (SELECT 1 FROM media_files f WHERE f.media_item_id=i.id AND f.missing_since IS NULL) ORDER BY i.id LIMIT 1"
-	item, err := readCatalogItem(s.db.QueryRowContext(ctx, s.q(query), append(args, true, strconv.FormatInt(tmdbID,10))...))
-	if errors.Is(err, sql.ErrNoRows) { return CatalogItem{}, ErrLibraryNotFound }
-	if err == nil && (item.TMDB == nil || item.TMDB.ID != tmdbID || !item.CanPlay) { return CatalogItem{}, ErrLibraryNotFound }
+	item, err := readCatalogItem(s.db.QueryRowContext(ctx, s.q(query), append(args, true, strconv.FormatInt(tmdbID, 10))...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return CatalogItem{}, ErrLibraryNotFound
+	}
+	if err == nil && (item.TMDB == nil || item.TMDB.ID != tmdbID || !item.CanPlay) {
+		return CatalogItem{}, ErrLibraryNotFound
+	}
 	return item, err
 }

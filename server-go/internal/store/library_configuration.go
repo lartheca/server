@@ -14,13 +14,13 @@ var ErrLibraryNotFound = errors.New("store: library not found")
 var ErrLibraryInvalid = errors.New("store: invalid library configuration")
 
 type ManagedLibrary struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Universe     string   `json:"universe"`
-	Restricted   bool     `json:"is_restricted"`
-	MediaType    string   `json:"media_type"`
-	Paths        []string `json:"paths"`
-	Enabled      bool     `json:"enabled"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Universe   string   `json:"universe"`
+	Restricted bool     `json:"is_restricted"`
+	MediaType  string   `json:"media_type"`
+	Paths      []string `json:"paths"`
+	Enabled    bool     `json:"enabled"`
 }
 
 func LibraryUniverse(kind string) string {
@@ -73,6 +73,9 @@ func (s *Store) ListManagedLibraries(ctx context.Context, session DeviceSession,
 			if err := rows.Scan(&l.ID, &l.Name, &l.Universe, &l.Restricted, &l.MediaType, &l.Enabled, &path); err != nil {
 				return err
 			}
+			if l.Universe == "adult" && l.Restricted {
+				l.MediaType = "private"
+			}
 			if len(out) == 0 || out[len(out)-1].ID != l.ID {
 				l.Paths = make([]string, 0)
 				out = append(out, l)
@@ -89,7 +92,26 @@ func (s *Store) ListManagedLibraries(ctx context.Context, session DeviceSession,
 // CreateManagedLibrary registers canonical paths previously validated by the API.
 // A database write lock serializes configuration changes across API processes.
 func (s *Store) CreateManagedLibrary(ctx context.Context, session DeviceSession, unlock, name, kind string, paths []string, enabled bool, now time.Time) (ManagedLibrary, error) {
-	l := ManagedLibrary{ID: NewID(), Name: name, Universe: LibraryUniverse(kind), MediaType: kind, Paths: paths, Enabled: enabled}
+	return s.CreateManagedLibraryWithRestriction(ctx, session, unlock, name, kind, paths, enabled, false, now)
+}
+
+// Restricted roots may be reserved by an administrator, but remain disabled
+// and receive no implicit grants until a dedicated access flow exists.
+func (s *Store) CreateManagedLibraryWithRestriction(ctx context.Context, session DeviceSession, unlock, name, kind string, paths []string, enabled, restricted bool, now time.Time) (ManagedLibrary, error) {
+	if kind == "private" {
+		restricted = true
+	}
+	if restricted && enabled {
+		return ManagedLibrary{}, ErrLibraryInvalid
+	}
+	l := ManagedLibrary{ID: NewID(), Name: name, Universe: LibraryUniverse(kind), MediaType: kind, Paths: paths, Enabled: enabled, Restricted: restricted}
+	// The existing database supports the adult universe but has a fixed media_type
+	// CHECK. Reserve a legacy subtype until private indexing is implemented.
+	storedKind := kind
+	if kind == "private" {
+		l.Universe = "adult"
+		storedKind = "legacy"
+	}
 	if l.Universe == "" || strings.TrimSpace(name) == "" || len(paths) < 1 || len(paths) > 16 {
 		return ManagedLibrary{}, ErrLibraryInvalid
 	}
@@ -143,7 +165,7 @@ func (s *Store) CreateManagedLibrary(ctx context.Context, session DeviceSession,
 		if err != nil {
 			return err
 		}
-		res, err = tx.ExecContext(ctx, s.q("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) SELECT ?,?,?,?,?,? WHERE "+providerAdminGuard), append([]any{l.ID, l.Name, l.Universe, false, l.MediaType, l.Enabled}, args...)...)
+		res, err = tx.ExecContext(ctx, s.q("INSERT INTO libraries(id,name,universe,is_restricted,media_type,enabled) SELECT ?,?,?,?,?,? WHERE "+providerAdminGuard), append([]any{l.ID, l.Name, l.Universe, l.Restricted, storedKind, l.Enabled}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -158,6 +180,9 @@ func (s *Store) CreateManagedLibrary(ctx context.Context, session DeviceSession,
 			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO library_paths(library_id,path) VALUES (?,?)"), l.ID, path); err != nil {
 				return err
 			}
+		}
+		if l.Restricted {
+			return nil
 		}
 		_, err = tx.ExecContext(ctx, s.q("INSERT INTO library_grants(user_id,library_id,can_play,can_manage) VALUES (?,?,?,?)"), session.UserID, l.ID, true, true)
 		return err
@@ -192,4 +217,41 @@ func (s *Store) SetLibraryEnabled(ctx context.Context, session DeviceSession, un
 		return ErrLibraryNotFound
 	}
 	return nil
+}
+
+// DeleteEmptyLibrary removes configuration only, never filesystem contents.
+// Populated or enabled libraries cannot be deleted by this operation.
+func (s *Store) DeleteEmptyLibrary(ctx context.Context, session DeviceSession, unlock, id string, now time.Time) error {
+	args, err := providerAdminArgs(session, unlock, now)
+	if err != nil {
+		return err
+	}
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, s.q("UPDATE server_appearance SET revision=revision WHERE id=1 AND "+providerAdminGuard), args...)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrAppearanceDenied
+		}
+		result, err = tx.ExecContext(ctx, s.q(`DELETE FROM libraries
+			WHERE id=? AND enabled=false
+			AND NOT EXISTS (SELECT 1 FROM media_items i WHERE i.library_id=libraries.id)
+			AND `+providerAdminGuard), append([]any{id}, args...)...)
+		if err != nil {
+			return err
+		}
+		n, err = result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrLibraryConflict
+		}
+		return nil
+	})
 }

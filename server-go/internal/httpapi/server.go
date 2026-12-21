@@ -12,27 +12,27 @@ import (
 
 	"github.com/lartheca/server/server-go/internal/auth"
 	"github.com/lartheca/server/server-go/internal/engine"
-	"github.com/lartheca/server/server-go/internal/vault"
 	"github.com/lartheca/server/server-go/internal/store"
+	"github.com/lartheca/server/server-go/internal/vault"
 )
 
 // Version is set at build time with -ldflags.
 var Version = "dev"
 
 type Server struct {
-	engine    engine.Checker
-	log       *slog.Logger
-	store     *store.Store
-	limiter   *auth.Limiter
-	dummyHash string
-	vault     *vault.Vault
-	mediaRoot string
-	libraryMu sync.Mutex
+	engine        engine.Checker
+	log           *slog.Logger
+	store         *store.Store
+	limiter       *auth.Limiter
+	dummyHash     string
+	vault         *vault.Vault
+	mediaRoot     string
+	libraryMu     sync.Mutex
 	uploadEnabled bool
-	uploads map[string]*mediaUpload
+	uploads       map[string]*mediaUpload
 	uploadJournal string
-	playbackMu sync.Mutex
-	playbacks map[string]playbackGrant
+	playbackMu    sync.Mutex
+	playbacks     map[string]playbackGrant
 }
 
 func New(e engine.Checker, log *slog.Logger) *Server {
@@ -77,13 +77,24 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("GET /api/v1/media/{itemId}", s.catalogItem)
 		mux.HandleFunc("GET /api/v1/catalog/tmdb/movie/{tmdbId}", s.catalogTMDBMovie)
 		mux.HandleFunc("GET /api/v1/home", s.personalizedHome)
+		mux.HandleFunc("GET /api/v1/admin/integrations/{service}/options", s.integrationOptions)
+		mux.HandleFunc("GET /api/v1/admin/downloads/{service}/policy", s.downloadPolicy)
+		mux.HandleFunc("PUT /api/v1/admin/downloads/{service}/policy", s.downloadPolicy)
+		mux.HandleFunc("GET /api/v1/admin/downloads/{service}/sizes", s.downloadSizes)
+		mux.HandleFunc("PUT /api/v1/admin/downloads/{service}/sizes", s.downloadSizes)
 		mux.HandleFunc("GET /api/v1/admin/integrations/{service}/status", s.arrStatus)
+		mux.HandleFunc("GET /api/v1/admin/integrations/{service}/configuration", s.integrationConfiguration)
+		mux.HandleFunc("PUT /api/v1/admin/integrations/{service}/configuration", s.integrationConfiguration)
+		mux.HandleFunc("DELETE /api/v1/admin/integrations/{service}/configuration", s.integrationConfiguration)
+		mux.HandleFunc("POST /api/v1/admin/integrations/{service}/test", s.integrationConfiguration)
 		mux.HandleFunc("POST /api/v1/acquisition/{kind}/{tmdbId}", s.requestAcquisition)
 		mux.HandleFunc("GET /api/v1/acquisition/{kind}/{tmdbId}", s.requestAcquisition)
 		mux.HandleFunc("GET /api/v1/media/{itemId}/probe", s.probeVideo)
 		mux.HandleFunc("PUT /api/v1/admin/media/{itemId}/metadata/tmdb", s.editTMDBMetadata)
 		mux.HandleFunc("DELETE /api/v1/admin/media/{itemId}/metadata/tmdb", s.editTMDBMetadata)
 		mux.HandleFunc("GET /api/v1/media/{itemId}/progress", s.videoProgress)
+		mux.HandleFunc("GET /api/v1/media/{itemId}/flags", s.mediaFlags)
+		mux.HandleFunc("PUT /api/v1/media/{itemId}/flags", s.mediaFlags)
 		mux.HandleFunc("PUT /api/v1/media/{itemId}/progress", s.videoProgress)
 		mux.HandleFunc("POST /api/v1/media/{itemId}/playback", s.startPlayback)
 		mux.HandleFunc("DELETE /api/v1/playback/{streamId}", s.stopPlayback)
@@ -92,7 +103,12 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("GET /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("POST /api/v1/admin/libraries", s.managedLibraries)
 		mux.HandleFunc("PUT /api/v1/admin/libraries/{libraryId}/enabled", s.setLibraryEnabled)
+		mux.HandleFunc("DELETE /api/v1/admin/libraries/{libraryId}", s.deleteEmptyLibrary)
 		mux.HandleFunc("GET /api/v1/discovery", s.discoverMedia)
+		mux.HandleFunc("GET /api/v1/saved-movies", s.savedMovies)
+		mux.HandleFunc("GET /api/v1/discovery/movie/{tmdbId}/flags", s.savedMovieFlags)
+		mux.HandleFunc("PUT /api/v1/discovery/movie/{tmdbId}/flags", s.savedMovieFlags)
+		mux.HandleFunc("GET /api/v1/discovery/collections/{collectionId}", s.movieCollection)
 		mux.HandleFunc("GET /api/v1/discovery/{kind}/{tmdbId}", s.discoveryDetails)
 		mux.HandleFunc("GET /api/v1/discovery/artwork/{artworkId}", s.getDiscoveryArtwork)
 		mux.HandleFunc("POST /api/v1/providers/{providerId}/test", s.testProviderCredential)
@@ -108,6 +124,17 @@ func (s *Server) DeviceHandler() http.Handler {
 		mux.HandleFunc("POST /api/v1/tickets/redeem", s.redeemDeviceTicket)
 		mux.HandleFunc("POST /api/v1/invitations", s.createInvitation)
 		mux.HandleFunc("POST /api/v1/invitations/redeem", s.redeemInvitation)
+		mux.HandleFunc("GET /api/v1/profile/unlock", s.profileUnlockStatus)
+		mux.HandleFunc("POST /api/v1/profile/unlock", s.profileUnlockStatus)
+		mux.HandleFunc("GET /api/v1/profile/language", s.profileLanguage)
+		mux.HandleFunc("PUT /api/v1/profile/language", s.profileLanguage)
+		mux.HandleFunc("GET /api/v1/profile/home-preferences", s.profileHomePreferences)
+		mux.HandleFunc("GET /api/v1/admin/accounts/{accountId}/private-access", s.privateAccountGrant)
+		mux.HandleFunc("PUT /api/v1/admin/accounts/{accountId}/private-access", s.privateAccountGrant)
+		mux.HandleFunc("GET /api/v1/profile/private-access", s.privateAccess)
+		mux.HandleFunc("POST /api/v1/profile/private-unlock/{action}", s.privateUnlock)
+		mux.HandleFunc("PUT /api/v1/profiles/{profileId}/private-access", s.privateProfileGrant)
+		mux.HandleFunc("PUT /api/v1/profile/home-preferences", s.profileHomePreferences)
 		mux.HandleFunc("GET /api/v1/profiles", s.listProfiles)
 		mux.HandleFunc("POST /api/v1/profiles", s.createSecondaryProfile)
 		mux.HandleFunc("PATCH /api/v1/profiles/{profileId}", s.updateProfileAvatar)

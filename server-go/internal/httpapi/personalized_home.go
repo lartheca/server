@@ -36,6 +36,12 @@ func (s *Server) personalizedHome(w http.ResponseWriter, r *http.Request) {
 	for i := range page.Recent {
 		attachCatalogArtwork(&page.Recent[i].CatalogItem, session.ID, unlock[0])
 	}
+	for i := range page.Favorites {
+		attachCatalogArtwork(&page.Favorites[i].CatalogItem, session.ID, unlock[0])
+	}
+	for i := range page.Watchlist {
+		attachCatalogArtwork(&page.Watchlist[i].CatalogItem, session.ID, unlock[0])
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, page)
 }

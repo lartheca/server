@@ -1,15 +1,15 @@
 package store
 
 import (
-    "context"
-    "database/sql"
-    "errors"
-    "time"
+	"context"
+	"database/sql"
+	"errors"
+	"time"
 )
 
 type VideoProgress struct {
-    Position int64 `json:"position"`
-    Completed bool `json:"completed"`
+	Position  int64 `json:"position"`
+	Completed bool  `json:"completed"`
 }
 
 // The selected unlock identifies the profile, never a caller-provided profile ID.
@@ -25,52 +25,52 @@ const videoProgressWhere = `
     AND ` + catalogProfileGuard
 
 func videoProgressArgs(session DeviceSession, unlock, item string, now time.Time) ([]any, error) {
-    digest, err := OpaqueTokenDigest(unlock)
-    if err != nil {
-        return nil, ErrSessionDenied
-    }
-    return []any{digest, session.ID, session.UserID, item, session.UserID, true, true, false,
-        digest, session.ID, session.UserID, timeArg(now), timeArg(now), timeArg(now)}, nil
+	digest, err := OpaqueTokenDigest(unlock)
+	if err != nil {
+		return nil, ErrSessionDenied
+	}
+	return []any{digest, session.ID, session.UserID, item, session.UserID, true, true, false,
+		digest, session.ID, session.UserID, timeArg(now), timeArg(now), timeArg(now)}, nil
 }
 
 func (s *Store) GetVideoProgress(ctx context.Context, session DeviceSession, unlock, item string, now time.Time) (VideoProgress, error) {
-    var p VideoProgress
-    args, err := videoProgressArgs(session, unlock, item, now)
-    if err != nil {
-        return p, err
-    }
-    err = s.db.QueryRowContext(ctx, s.q(`SELECT COALESCE(progress.position,0), COALESCE(progress.completed, ?)`+
-        videoProgressFrom+` LEFT JOIN profile_progress progress ON progress.profile_id=selected.profile_id AND progress.media_item_id=i.id `+
-        videoProgressWhere), append([]any{false}, args...)...).Scan(&p.Position, &p.Completed)
-    if errors.Is(err, sql.ErrNoRows) {
-        return p, ErrLibraryNotFound
-    }
-    return p, err
+	var p VideoProgress
+	args, err := videoProgressArgs(session, unlock, item, now)
+	if err != nil {
+		return p, err
+	}
+	err = s.db.QueryRowContext(ctx, s.q(`SELECT COALESCE(progress.position,0), COALESCE(progress.completed, ?)`+
+		videoProgressFrom+` LEFT JOIN profile_progress progress ON progress.profile_id=selected.profile_id AND progress.media_item_id=i.id `+
+		videoProgressWhere), append([]any{false}, args...)...).Scan(&p.Position, &p.Completed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrLibraryNotFound
+	}
+	return p, err
 }
 
 func (s *Store) PutVideoProgress(ctx context.Context, session DeviceSession, unlock, item string, p VideoProgress, now time.Time) error {
-    if p.Position < 0 {
-        return ErrLibraryInvalid
-    }
-    args, err := videoProgressArgs(session, unlock, item, now)
-    if err != nil {
-        return err
-    }
-    result, err := s.db.ExecContext(ctx, s.q(`
+	if p.Position < 0 {
+		return ErrLibraryInvalid
+	}
+	args, err := videoProgressArgs(session, unlock, item, now)
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, s.q(`
         INSERT INTO profile_progress(profile_id,media_item_id,position,completed,updated_at)
         SELECT selected.profile_id,i.id,?,?,?`+videoProgressFrom+videoProgressWhere+`
         ON CONFLICT(profile_id,media_item_id) DO UPDATE SET
             position=excluded.position, completed=excluded.completed, updated_at=excluded.updated_at
     `), append([]any{p.Position, p.Completed, timeArg(now)}, args...)...)
-    if err != nil {
-        return err
-    }
-    n, err := result.RowsAffected()
-    if err != nil {
-        return err
-    }
-    if n != 1 {
-        return ErrLibraryNotFound
-    }
-    return nil
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrLibraryNotFound
+	}
+	return nil
 }

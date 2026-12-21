@@ -30,9 +30,23 @@ func canonicalLibraryPaths(root string, paths []string) ([]string, error) {
 	}
 	out := make([]string, 0, len(paths))
 	for _, path := range paths {
-		if len(path) > 1024 || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		if path == "" || len(path) > 1024 || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 			return nil, store.ErrLibraryInvalid
 		}
+		// Accept a root-relative folder (e.g. movies) and a harmless trailing
+		// slash. Reject traversal explicitly before cleaning the path.
+		for _, part := range strings.Split(path, string(filepath.Separator)) {
+			if part == ".." {
+				return nil, store.ErrLibraryInvalid
+			}
+		}
+		if !filepath.IsAbs(path) {
+			if !filepath.IsLocal(path) {
+				return nil, store.ErrLibraryInvalid
+			}
+			path = filepath.Join(base, path)
+		}
+		path = filepath.Clean(path)
 		canonical, err := filepath.EvalSymlinks(path)
 		if err != nil || canonical != path {
 			return nil, store.ErrLibraryInvalid
@@ -76,10 +90,11 @@ func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name string `json:"name"`
-		MediaType string `json:"media_type"`
-		Paths []string `json:"paths"`
-		Enabled *bool `json:"enabled"`
+		Name       string   `json:"name"`
+		MediaType  string   `json:"media_type"`
+		Paths      []string `json:"paths"`
+		Enabled    *bool    `json:"enabled"`
+		Restricted bool     `json:"is_restricted,omitempty"`
 	}
 	if !decodeAccess(w, r, &in) {
 		return
@@ -87,16 +102,16 @@ func (s *Server) managedLibraries(w http.ResponseWriter, r *http.Request) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 64 ||
 		strings.IndexFunc(in.Name, unicode.IsControl) >= 0 ||
-		in.Enabled == nil || store.LibraryUniverse(in.MediaType) == "" {
+		in.Enabled == nil || (in.MediaType != "private" && store.LibraryUniverse(in.MediaType) == "") {
 		libraryConfigurationError(w, store.ErrLibraryInvalid)
 		return
 	}
 	paths, err := canonicalLibraryPaths(s.mediaRoot, in.Paths)
 	if err != nil {
-		libraryConfigurationError(w, err)
+		writeProblem(w, 400, "Invalid library folders", "Use an existing directory inside the configured server media root, without symbolic links.")
 		return
 	}
-	result, err := s.store.CreateManagedLibrary(r.Context(), session, unlock, in.Name, in.MediaType, paths, *in.Enabled, time.Now())
+	result, err := s.store.CreateManagedLibraryWithRestriction(r.Context(), session, unlock, in.Name, in.MediaType, paths, *in.Enabled, in.Restricted, time.Now())
 	if err != nil {
 		libraryConfigurationError(w, err)
 		return
@@ -146,4 +161,55 @@ func libraryConfigurationError(w http.ResponseWriter, err error) {
 	default:
 		writeProblem(w, 500, "Library operation failed", "")
 	}
+}
+
+func (s *Server) deleteEmptyLibrary(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.mainSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.libraryMu.TryLock() {
+		writeProblem(w, 409, "Library operation in progress", "")
+		return
+	}
+	defer s.libraryMu.Unlock()
+	id := r.PathValue("libraryId")
+	if !accountCursor.MatchString(id) {
+		libraryConfigurationError(w, store.ErrLibraryInvalid)
+		return
+	}
+	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
+	items, err := s.store.ListManagedLibraries(r.Context(), session, unlock, time.Now())
+	if err != nil {
+		libraryConfigurationError(w, err)
+		return
+	}
+	for _, item := range items {
+		if item.ID != id {
+			continue
+		}
+		if item.Restricted {
+			// A reserved root must not accidentally become eligible for
+			// ordinary indexing while it still contains private files.
+			paths, err := canonicalLibraryPaths(s.mediaRoot, item.Paths)
+			if err != nil {
+				libraryConfigurationError(w, err)
+				return
+			}
+			for _, path := range paths {
+				entries, err := os.ReadDir(path)
+				if err != nil || len(entries) != 0 {
+					writeProblem(w, 409, "Reserved folder is not empty", "")
+					return
+				}
+			}
+		}
+		if err := s.store.DeleteEmptyLibrary(r.Context(), session, unlock, id, time.Now()); err != nil {
+			libraryConfigurationError(w, err)
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
+	libraryConfigurationError(w, store.ErrLibraryNotFound)
 }

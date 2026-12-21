@@ -22,7 +22,11 @@ func TestAutomaticTMDBRequiresUniqueTitleAndYear(t *testing.T) {
 		{"missing year", func(i *store.CatalogItem, _ *automaticTMDBPage) { i.Year = nil }},
 		{"wrong year", func(_ *store.CatalogItem, p *automaticTMDBPage) { p.Results[0].ReleaseDate = "2021-10-01" }},
 		{"other title", func(_ *store.CatalogItem, p *automaticTMDBPage) { p.Results[0].Title = "Venom 2" }},
-		{"ambiguous", func(_ *store.CatalogItem, p *automaticTMDBPage) { other := p.Results[0]; other.ID++; p.Results = append(p.Results, other) }},
+		{"ambiguous", func(_ *store.CatalogItem, p *automaticTMDBPage) {
+			other := p.Results[0]
+			other.ID++
+			p.Results = append(p.Results, other)
+		}},
 		{"unknown adult status", func(_ *store.CatalogItem, p *automaticTMDBPage) { p.Results[0].Adult = nil }},
 		{"adult", func(_ *store.CatalogItem, p *automaticTMDBPage) { yes := true; p.Results[0].Adult = &yes }},
 		{"incomplete page", func(_ *store.CatalogItem, p *automaticTMDBPage) { p.TotalPages = 2 }},
@@ -54,8 +58,8 @@ func TestAutomaticTMDBScannerPunctuation(t *testing.T) {
 	adult := false
 	for _, tt := range []struct {
 		local, title, original, date string
-		year int
-		id int64
+		year                         int
+		id                           int64
 	}{
 		{"Avengers - Endgame", "Avengers : Endgame", "Avengers: Endgame", "2019-04-24", 2019, 299534},
 		{"Venom", "Venom", "Venom", "2018-10-03", 2018, 335983},

@@ -21,7 +21,7 @@ func (s *Server) providerCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider := r.PathValue("providerId")
-	if provider != "tmdb" && provider != "fanart" {
+	if provider != "tmdb" && provider != "fanart" && provider != "stashdb" {
 		writeProblem(w, 404, "Unknown provider", "")
 		return
 	}

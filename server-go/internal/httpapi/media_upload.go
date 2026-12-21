@@ -80,10 +80,10 @@ func (s *Server) createMediaUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Filename string `json:"filename"`
-		Size int64 `json:"size"`
-		SHA256 string `json:"sha256"`
-		PathIndex *int `json:"path_index"`
+		Filename  string `json:"filename"`
+		Size      int64  `json:"size"`
+		SHA256    string `json:"sha256"`
+		PathIndex *int   `json:"path_index"`
 	}
 	if !decodeAccess(w, r, &in) {
 		return

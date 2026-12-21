@@ -6,9 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
-	"time"
 
 	"github.com/lartheca/server/server-go/internal/auth"
 	"github.com/lartheca/server/server-go/internal/store"
@@ -136,10 +136,10 @@ func (s *Server) createSecondaryProfile(w http.ResponseWriter, r *http.Request) 
 	}
 	defer release()
 	var in struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
 		Avatar string `json:"avatar"`
-		PIN string `json:"pin"`
-		MaxAge *int `json:"max_age"`
+		PIN    string `json:"pin"`
+		MaxAge *int   `json:"max_age"`
 	}
 	if !decodeAccess(w, r, &in) {
 		return
@@ -189,17 +189,23 @@ func (s *Server) createSecondaryProfile(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) updateSecondaryProfile(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.mainSession(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	release := s.accessPermit(w, r)
-	if release == nil { return }
+	if release == nil {
+		return
+	}
 	defer release()
 	var in struct {
-		Name string `json:"name"`
-		Avatar string `json:"avatar"`
-		PIN *string `json:"pin"`
+		Name   string          `json:"name"`
+		Avatar string          `json:"avatar"`
+		PIN    *string         `json:"pin"`
 		MaxAge json.RawMessage `json:"max_age"`
 	}
-	if !decodeAccess(w, r, &in) { return }
+	if !decodeAccess(w, r, &in) {
+		return
+	}
 	var maxAge *int
 	if len(in.MaxAge) == 0 || json.Unmarshal(in.MaxAge, &maxAge) != nil {
 		writeProblem(w, 400, "Invalid age restriction", "")
@@ -242,7 +248,9 @@ func (s *Server) updateSecondaryProfile(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) deleteSecondaryProfile(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.mainSession(w, r)
-	if !ok { return }
+	if !ok {
+		return
+	}
 	err := s.store.DeleteSecondaryProfile(r.Context(), session, r.Header.Get("X-Lartheca-Profile-Unlock"), r.PathValue("profileId"), time.Now())
 	profileMutationResult(w, err)
 }
@@ -256,4 +264,57 @@ func profileMutationResult(w http.ResponseWriter, err error) {
 	default:
 		w.WriteHeader(204)
 	}
+}
+
+func (s *Server) profileLanguage(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.currentSession(w, r)
+	if !ok {
+		return
+	}
+	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
+	if r.Method == http.MethodGet {
+		language, err := s.store.ProfileLanguage(r.Context(), session, unlock, time.Now())
+		if err != nil {
+			profileMutationResult(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]string{"language": language})
+		return
+	}
+	var in struct {
+		Language *string `json:"language"`
+	}
+	if !decodeAccess(w, r, &in) {
+		return
+	}
+	if in.Language == nil {
+		writeProblem(w, 400, "Language required", "")
+		return
+	}
+	switch *in.Language {
+	case "", "en", "fr", "de", "es", "it", "pt", "nl", "ja":
+	default:
+		writeProblem(w, 400, "Unsupported language", "")
+		return
+	}
+	profileMutationResult(w, s.store.SetProfileLanguage(r.Context(), session, unlock, *in.Language, time.Now()))
+}
+
+func (s *Server) profileUnlockStatus(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.currentSession(w, r)
+	if !ok {
+		return
+	}
+	unlock := r.Header.Get("X-Lartheca-Profile-Unlock")
+	if r.Method == http.MethodGet {
+		_, err := s.store.ProfileLanguage(r.Context(), session, unlock, time.Now())
+		profileMutationResult(w, err)
+		return
+	}
+	expires, err := s.store.RenewProfileUnlock(r.Context(), session, unlock, time.Now())
+	if err != nil {
+		profileMutationResult(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"expires_at": expires})
 }

@@ -65,8 +65,16 @@ func (s *Store) UpdateSecondaryProfile(ctx context.Context, session DeviceSessio
 		if n != 1 {
 			return ErrSessionDenied
 		}
-		_, err = tx.ExecContext(ctx, s.q("DELETE FROM profile_unlocks WHERE profile_id = ? AND user_id = ?"), profileID, session.UserID)
-		return err
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM profile_unlocks WHERE profile_id = ? AND user_id = ?"), profileID, session.UserID); err != nil {
+			return err
+		}
+		// Do not silently restore a private grant after a profile becomes
+		// ineligible or its PIN is changed. The main profile must reauthorize.
+		if pinHash != nil || maxAge != nil {
+			_, err = tx.ExecContext(ctx, s.q("DELETE FROM private_profile_grants WHERE profile_id=? AND user_id=?"), profileID, session.UserID)
+			return err
+		}
+		return nil
 	})
 }
 
