@@ -1,0 +1,14 @@
+[package]
+name = "lartheca_server_core"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Experimental domain rules for the Lartheca server"
+repository = "https://github.com/lartheca/server"
+publish = false
+
+[dependencies]
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
