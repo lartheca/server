@@ -150,7 +150,7 @@ func TestPersonalizedHomeVisibilityAndProgress(t *testing.T) {
 		if err != nil || len(home.Resume) != 0 || len(home.Recent) != 0 || len(home.Favorites) != 0 || len(home.Watchlist) != 0 {
 			t.Fatalf("revoked grant %+v, %v", home, err)
 		}
-		if _, err := s.GetPersonalizedHome(ctx, session, unlock, 12, now.Add(16*time.Minute)); err == nil {
+		if _, err := s.GetPersonalizedHome(ctx, session, unlock, 12, now.Add(profileUnlockIdle+time.Minute)); err == nil {
 			t.Fatal("expired unlock accepted")
 		}
 	})

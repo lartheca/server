@@ -66,7 +66,7 @@ func TestVideoProgressProfileIsolation(t *testing.T) {
 		}
 		check(unlock, done)
 		check(other, VideoProgress{})
-		if _, err := s.GetVideoProgress(ctx, session, unlock, item, now.Add(16*time.Minute)); !errors.Is(err, ErrLibraryNotFound) {
+		if _, err := s.GetVideoProgress(ctx, session, unlock, item, now.Add(profileUnlockIdle+time.Minute)); !errors.Is(err, ErrLibraryNotFound) {
 			t.Fatalf("expired unlock: %v", err)
 		}
 		exec("UPDATE profiles SET max_age=? WHERE id=?", 12, second)

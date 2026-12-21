@@ -68,8 +68,8 @@ func TestMovedInitMigrationIsNotReapplied(t *testing.T) {
 	}
 	defer s.Close()
 	applied, err := s.Migrate(ctx, migrationsDir())
-	if err != nil || !slices.Equal(applied, []string{"0002_access", "0003_appearance", "0004_appearance_assets", "0005_library_configuration", "0006_profile_language"}) {
-		t.Fatalf("applied=%v err=%v, want migrations 0002 through 0006", applied, err)
+	if err != nil || !slices.Equal(applied, []string{"0002_access", "0003_appearance", "0004_appearance_assets", "0005_library_configuration", "0006_profile_language", "0007_profile_media_flags", "0008_profile_home_preferences", "0009_private_grants", "0010_saved_movies", "0011_private_unlocks"}) {
+		t.Fatalf("applied=%v err=%v, want migrations 0002 through 0011", applied, err)
 	}
 	applied, err = s.Migrate(ctx, migrationsDir())
 	if err != nil || len(applied) != 0 {

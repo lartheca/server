@@ -126,7 +126,7 @@ func TestTMDBAssociationPreservesCatalogue(t *testing.T) {
 			t.Fatal("disabled library accepted")
 		}
 		exec("UPDATE libraries SET enabled=? WHERE id=?", true, lib)
-		if err := s.SetTMDBMetadata(ctx, admin, unlock, item, "movie", nil, now.Add(16*time.Minute)); err == nil {
+		if err := s.SetTMDBMetadata(ctx, admin, unlock, item, "movie", nil, now.Add(profileUnlockIdle+time.Minute)); err == nil {
 			t.Fatal("expired unlock accepted")
 		}
 		if err := s.SetTMDBMetadata(ctx, admin, unlock, item, "movie", nil, now); err != nil {

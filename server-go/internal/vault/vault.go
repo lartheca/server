@@ -29,7 +29,8 @@ func Open(dir string) (*Vault, error) {
 			return nil, err
 		}
 		// Publish only a complete, synced key; link cannot overwrite.
-		f, err := os.CreateTemp(dir, ".vault-key-")
+		var f *os.File
+		f, err = os.CreateTemp(dir, ".vault-key-")
 		if err != nil {
 			return nil, err
 		}
@@ -43,7 +44,8 @@ func Open(dir string) (*Vault, error) {
 		if err := os.Link(f.Name(), path); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
 		}
-		d, err := os.Open(dir)
+		var d *os.File
+		d, err = os.Open(dir)
 		if err != nil {
 			return nil, err
 		}
