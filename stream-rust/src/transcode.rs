@@ -970,15 +970,39 @@ mod tests {
             "videotoolbox" => Encoder::VideoToolbox,
             _ => panic!("test backend must be vaapi, qsv, nvenc or videotoolbox"),
         };
+        let height: i32 = std::env::var("LARTHECA_TEST_OUTPUT_HEIGHT")
+            .unwrap_or_else(|_| "480".to_owned())
+            .parse()
+            .expect("LARTHECA_TEST_OUTPUT_HEIGHT must be 480, 720 or 1080");
+        assert!(matches!(height, 480 | 720 | 1080), "unsupported test output height");
+        let pipeline = std::env::var("LARTHECA_TEST_HDR_PIPELINE")
+            .unwrap_or_else(|_| "gpu".to_owned());
+        assert!(pipeline == "gpu" || (pipeline == "hybrid" && encoder == Encoder::VideoToolbox),
+            "hybrid test is supported only with VideoToolbox");
+        let gpu_tone_map = pipeline == "gpu";
+        let bitrate = match height {
+            480 => 1_500_000,
+            720 => 3_000_000,
+            _ => 6_000_000,
+        };
         let input = PathBuf::from(std::env::var_os("LARTHECA_TEST_HDR_SAMPLE")
             .expect("set LARTHECA_TEST_HDR_SAMPLE to a short HDR10 or HLG clip"));
         let (info, hdr) = crate::probe::probe_with_hdr(Path::new("ffprobe"), &input).await.unwrap();
         assert!((4_000..=20_000).contains(&info.duration_ms), "use a 4-20 second clip");
-        assert!(info.streams.iter().any(|s| s.kind == crate::pb::StreamKind::Video as i32 && s.height >= 480),
-            "sample must be at least 480p");
+        assert!(info.streams.iter().any(|s| s.kind == crate::pb::StreamKind::Video as i32 && s.height >= height),
+            "sample must be at least {height}p");
         assert!(encoder.supports_tone_map(hdr), "sample HDR metadata is not compatible with {backend}: {hdr:?}");
         if encoder == Encoder::VideoToolbox {
-            assert!(info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32).is_some_and(|s| s.codec == "hevc"), "Apple HDR sample must be 10-bit HEVC");
+            assert!(cfg!(target_os = "macos"), "run Apple HDR testing natively on macOS");
+            assert!(info.streams.iter().find(|s| s.kind == crate::pb::StreamKind::Video as i32).is_some_and(|s| s.codec == "hevc"), "Apple HDR sample must be HEVC");
+            let input_probe = Command::new("ffprobe")
+                .kill_on_drop(true)
+                .args(["-v", "error", "-select_streams", "v:0", "-show_entries",
+                    "stream=pix_fmt", "-of", "default=nw=1:nk=1"])
+                .arg(&input).output().await.unwrap();
+            assert!(input_probe.status.success());
+            let pixel_format = String::from_utf8_lossy(&input_probe.stdout);
+            assert_eq!(pixel_format.trim(), "yuv420p10le", "Apple HDR sample must be 10-bit 4:2:0 HEVC");
         }
         let temp = tempfile::tempdir().unwrap();
         for hevc in [false, true] {
@@ -987,14 +1011,14 @@ mod tests {
                 let dir = temp.path().join(format!("{codec}-{adaptive}"));
                 tokio::fs::create_dir(&dir).await.unwrap();
                 let options = HlsOptions {
-                    height: 480,
-                    bitrate: 1_500_000,
+                    height,
+                    bitrate,
                     copy_video: false,
                     encoder,
                     hevc,
                     adaptive,
                     tone_map: true,
-                    gpu_tone_map: true,
+                    gpu_tone_map,
                     dynamic_tone_map: false, apple_decode: false, apple_surfaces: false,
                     audio_stream_index: None,
                     subtitle_stream_index: None,
@@ -1003,22 +1027,28 @@ mod tests {
                 };
                 let mut cmd = hls_command(&input, &dir, options);
                 cmd.stderr(Stdio::inherit());
-                let status = tokio::time::timeout(Duration::from_secs(90), cmd.status())
-                    .await.expect("GPU command timed out").unwrap();
-                assert!(status.success(), "{backend}: {codec}, adaptive={adaptive}");
+                let started = std::time::Instant::now();
+                let status = tokio::time::timeout(Duration::from_secs(180), cmd.status())
+                    .await.expect("HDR command timed out").unwrap();
+                let elapsed = started.elapsed().as_secs_f64();
+                assert!(status.success(), "{backend}/{pipeline}: {codec}, adaptive={adaptive}");
+                println!(
+                    "HDR matrix backend={backend} pipeline={pipeline} codec={codec} adaptive={adaptive} height={height} elapsed={elapsed:.2}s speed={:.2}x",
+                    info.duration_ms as f64 / 1000.0 / elapsed.max(0.001)
+                );
                 assert!(publish_playlist_if_ready(&dir, options).await);
                 if adaptive {
                     assert_eq!(adaptive_alignment(&dir, true).await, Alignment::Aligned);
                 }
-                let playlists: &[(&str, i32)] = if adaptive {
-                    &[("low.m3u8", 360), ("high.m3u8", 480)]
+                let playlists = if adaptive {
+                    vec![("low.m3u8", 360), ("high.m3u8", height)]
                 } else {
-                    &[("index.m3u8", 480)]
+                    vec![("index.m3u8", height)]
                 };
                 for (playlist, height) in playlists {
                     let output = Command::new("ffprobe").kill_on_drop(true)
                         .args(["-v", "error", "-select_streams", "v:0", "-show_entries",
-                            "stream=codec_name,height,color_space,color_transfer,color_primaries,color_range",
+                            "stream=codec_name,height,pix_fmt,color_space,color_transfer,color_primaries,color_range",
                             "-of", "default=nw=1"])
                         .arg(dir.join(playlist)).output().await.unwrap();
                     assert!(output.status.success());
@@ -1027,6 +1057,9 @@ mod tests {
                         "color_space=bt709".into(), "color_transfer=bt709".into(),
                         "color_primaries=bt709".into(), "color_range=tv".into()] {
                         assert!(metadata.lines().any(|line| line == expected), "{backend}: {playlist}: {metadata}");
+                    }
+                    if encoder == Encoder::VideoToolbox {
+                        assert!(metadata.lines().any(|line| line == "pix_fmt=yuv420p"), "expected 8-bit SDR output: {metadata}");
                     }
                     // Decode actual video, not just container headers.
                     let status = Command::new("ffmpeg").kill_on_drop(true)
@@ -1037,6 +1070,226 @@ mod tests {
                 }
             }
         }
+    }
+
+    // Real native load test: exercise the exact HLS command, with no
+    // production retry/fallback. Admission limits and HTTP delivery are separate.
+    #[tokio::test]
+    #[ignore = "requires native macOS and a 20-120 second 4K HDR clip"]
+    async fn apple_hdr_concurrent_load() {
+        use crate::hardware::Encoder;
+        use std::time::Instant;
+
+        assert!(cfg!(target_os = "macos"), "run natively on macOS");
+        let input = PathBuf::from(std::env::var_os("LARTHECA_TEST_HDR_SAMPLE")
+            .expect("set LARTHECA_TEST_HDR_SAMPLE"));
+        let (info, hdr) = crate::probe::probe_with_hdr(Path::new("ffprobe"), &input)
+            .await.unwrap();
+        assert!((20_000..=120_000).contains(&info.duration_ms), "use a 20-120 second clip");
+        assert!(Encoder::VideoToolbox.supports_tone_map(hdr));
+        assert!(info.streams.iter().any(|s| s.kind == crate::pb::StreamKind::Video as i32
+            && s.codec == "hevc" && s.height == 2160), "4K HEVC HDR input required");
+        let probe = Command::new("ffprobe").kill_on_drop(true)
+            .args(["-v", "error", "-select_streams", "v:0", "-show_entries",
+                "stream=pix_fmt", "-of", "default=nw=1:nk=1"])
+            .arg(&input).output().await.unwrap();
+        assert!(probe.status.success());
+        assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "yuv420p10le");
+
+        let max_sessions: usize = std::env::var("LARTHECA_TEST_MAX_SESSIONS")
+            .unwrap_or_else(|_| "4".into()).parse().expect("invalid session limit");
+        assert!(matches!(max_sessions, 1 | 2 | 4 | 8), "use 1, 2, 4 or 8 sessions");
+        let codec = std::env::var("LARTHECA_TEST_LOAD_CODEC").unwrap_or_else(|_| "h264".into());
+        assert!(matches!(codec.as_str(), "h264" | "hevc"));
+        let adaptive = match std::env::var("LARTHECA_TEST_LOAD_ADAPTIVE")
+            .unwrap_or_else(|_| "1".into()).as_str() {
+            "1" => true,
+            "0" => false,
+            _ => panic!("LARTHECA_TEST_LOAD_ADAPTIVE must be 0 or 1"),
+        };
+        let options = HlsOptions {
+            height: 1080, bitrate: 6_000_000, copy_video: false,
+            encoder: Encoder::VideoToolbox, hevc: codec == "hevc", adaptive,
+            tone_map: true, gpu_tone_map: true, dynamic_tone_map: false,
+            apple_decode: false, apple_surfaces: false, audio_stream_index: None,
+            subtitle_stream_index: None, bitmap_subtitle_index: None, start_position_ms: 0,
+        };
+        let seconds = info.duration_ms as f64 / 1000.0;
+        let temp = tempfile::tempdir().unwrap();
+        let mut failed = false;
+
+        for count in [1, 2, 4, 8].into_iter().filter(|n| *n <= max_sessions) {
+            let group = temp.path().join(format!("sessions-{count}"));
+            tokio::fs::create_dir(&group).await.unwrap();
+            let batch_started = Instant::now();
+            let mut jobs = Vec::new();
+            for index in 0..count {
+                let dir = group.join(index.to_string());
+                tokio::fs::create_dir(&dir).await.unwrap();
+                let mut cmd = hls_command(&input, &dir, options);
+                let log = std::fs::File::create(dir.join("ffmpeg.stderr")).unwrap();
+                cmd.stderr(Stdio::from(log));
+                let started = Instant::now();
+                match cmd.spawn() {
+                    Ok(child) => jobs.push((index, dir, child, started, None::<f64>, None::<bool>, 0.0_f64)),
+                    Err(err) => {
+                        eprintln!("LOAD spawn failed session={index}: {err}");
+                        failed = true;
+                    }
+                }
+            }
+
+            let mut next_sample = Instant::now();
+            let mut peak_cpu = 0.0_f64;
+            let mut peak_rss = 0_u64;
+            let mut samples = 0_u64;
+            while jobs.iter().any(|j| j.5.is_none()) {
+                for (_, dir, child, started, ready, result, elapsed) in &mut jobs {
+                    if result.is_some() { continue; }
+                    if ready.is_none() && publish_playlist_if_ready(dir, options).await {
+                        *ready = Some(started.elapsed().as_secs_f64());
+                    }
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            *elapsed = started.elapsed().as_secs_f64();
+                            if status.success() && ready.is_none() && publish_playlist_if_ready(dir, options).await {
+                                *ready = Some(*elapsed);
+                            }
+                            *result = Some(status.success());
+                        }
+                        Ok(None) if started.elapsed() > Duration::from_secs(240) => {
+                            let _ = child.kill().await;
+                            *elapsed = started.elapsed().as_secs_f64();
+                            *result = Some(false);
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            let _ = child.kill().await;
+                            *elapsed = started.elapsed().as_secs_f64();
+                            *result = Some(false);
+                        }
+                    }
+                }
+                if Instant::now() >= next_sample {
+                    let pids = jobs.iter().filter(|j| j.5.is_none())
+                        .filter_map(|j| j.2.id()).map(|pid| pid.to_string())
+                        .collect::<Vec<_>>().join(",");
+                    if !pids.is_empty() {
+                        let mut ps = Command::new("/bin/ps");
+                        ps.kill_on_drop(true).args(["-p", &pids, "-o", "pid=", "-o", "%cpu=", "-o", "rss="]);
+                        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(2), ps.output()).await {
+                            if out.status.success() {
+                                let mut cpu = 0.0;
+                                let mut rss = 0_u64;
+                                let mut rows = 0;
+                                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                                    let columns = line.split_whitespace().collect::<Vec<_>>();
+                                    if let [pid, percent, kib] = columns.as_slice() {
+                                        if pid.parse::<u32>().is_ok() {
+                                            if let (Ok(c), Ok(m)) = (percent.parse::<f64>(), kib.parse::<u64>()) {
+                                                cpu += c;
+                                                rss += m;
+                                                rows += 1;
+                                            }
+                                        }
+                                    }
+                                }
+                                if rows > 0 {
+                                    samples += 1;
+                                    peak_cpu = peak_cpu.max(cpu);
+                                    peak_rss = peak_rss.max(rss);
+                                }
+                            }
+                        }
+                    }
+                    next_sample = Instant::now() + Duration::from_secs(1);
+                }
+                if jobs.iter().any(|j| j.5.is_none()) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            }
+            let wall = batch_started.elapsed().as_secs_f64();
+            let mut valid = 0;
+            let mut realtime = 0;
+            let mut min_speed = f64::INFINITY;
+
+            // Check output only after the whole batch has completed, so the
+            // validation decoder cannot compete with timed FFmpeg processes.
+            for (index, dir, _, _, ready, result, elapsed) in &jobs {
+                let speed = seconds / elapsed.max(0.001);
+                let mut ok = *result == Some(true) && ready.is_some();
+                if ok && adaptive {
+                    ok = adaptive_alignment(dir, true).await == Alignment::Aligned;
+                }
+                let playlists = if adaptive {
+                    vec![("low.m3u8", 360), ("high.m3u8", 1080)]
+                } else {
+                    vec![("index.m3u8", 1080)]
+                };
+                for (playlist, height) in playlists {
+                    if !ok { break; }
+                    let path = dir.join(playlist);
+                    let raw = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+                    let durations = raw.lines().filter_map(|line| line.strip_prefix("#EXTINF:"))
+                        .filter_map(|v| v.split_once(',')?.0.parse::<f64>().ok()).collect::<Vec<_>>();
+                    ok = raw.lines().any(|line| line == "#EXT-X-ENDLIST")
+                        && durations.len() >= 2
+                        && durations.iter().all(|d| d.is_finite() && *d > 0.0)
+                        && (durations.iter().sum::<f64>() - seconds).abs() <= 0.5;
+                    if !ok { break; }
+                    let mut probe = Command::new("ffprobe");
+                    probe.kill_on_drop(true).args(["-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=codec_name,height,pix_fmt,color_space,color_transfer,color_primaries,color_range",
+                        "-of", "default=nw=1"]).arg(&path);
+                    let output = tokio::time::timeout(Duration::from_secs(30), probe.output()).await;
+                    ok = match output {
+                        Ok(Ok(out)) if out.status.success() => {
+                            let metadata = String::from_utf8_lossy(&out.stdout);
+                            [format!("codec_name={codec}"), format!("height={height}"),
+                                "pix_fmt=yuv420p".into(), "color_space=bt709".into(),
+                                "color_transfer=bt709".into(), "color_primaries=bt709".into(),
+                                "color_range=tv".into()].iter()
+                                .all(|expected| metadata.lines().any(|line| line == expected.as_str()))
+                        }
+                        _ => false,
+                    };
+                    if !ok { break; }
+                    let mut decode = Command::new("ffmpeg");
+                    decode.kill_on_drop(true).args(["-nostdin", "-v", "error", "-xerror", "-i"])
+                        .arg(&path).args(["-map", "0:v:0", "-an", "-f", "null", "-"]);
+                    ok = matches!(tokio::time::timeout(Duration::from_secs(90), decode.status()).await,
+                        Ok(Ok(status)) if status.success());
+                }
+                let first = ready.map(|v| format!("{v:.2}s")).unwrap_or_else(|| "none".into());
+                println!("LOAD session={index} count={count} codec={codec} adaptive={adaptive} ready={first} elapsed={elapsed:.2}s speed={speed:.2}x valid={ok}");
+                if ok {
+                    valid += 1;
+                    min_speed = min_speed.min(speed);
+                    if speed >= 1.0 { realtime += 1; }
+                } else {
+                    failed = true;
+                    let log_path = dir.join("ffmpeg.stderr");
+                    if let Ok(meta) = tokio::fs::metadata(&log_path).await {
+                        if meta.len() <= 64 * 1024 {
+                            eprintln!("{}", tokio::fs::read_to_string(&log_path).await.unwrap_or_default());
+                        }
+                    }
+                }
+            }
+            println!("LOAD SUMMARY count={count} codec={codec} adaptive={adaptive} valid={valid}/{count} realtime={realtime}/{count} min_speed={:.2}x aggregate_speed={:.2}x wall={wall:.2}s samples={samples} peak_cpu_pct={peak_cpu:.1} peak_rss_mib={:.1}",
+                if valid > 0 { min_speed } else { 0.0 },
+                seconds * valid as f64 / wall.max(0.001), peak_rss as f64 / 1024.0);
+            tokio::fs::remove_dir_all(&group).await.unwrap();
+            if valid != count { failed = true; break; }
+            // Do not increase pressure further if the current batch cannot
+            // keep every session above real time. This is a capacity result,
+            // not a codec failure.
+            if realtime != count {
+                println!("LOAD capacity threshold reached; higher concurrency skipped");
+                break;
+            }
+        }
+        assert!(!failed, "one or more concurrent HLS sessions failed validation");
     }
 
     #[tokio::test]
